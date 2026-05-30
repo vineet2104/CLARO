@@ -1,0 +1,30 @@
+# Rollout outputs
+rollouts/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment
+.env
+
+# Symlinked dirs (tracked in parent project)
+owg_robot
+robo_blender
+third_party
+config
+checkpoints
+owg
+grasp_gen
+-e 
+# Slack bot workspace
+D0ANCTX3N3T/
+D0AR8KMU2H2/
+events/
+
+# Stale git artifacts
+HEAD
+description
+hooks/
+info/
