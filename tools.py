@@ -2655,6 +2655,9 @@ def execute_grasp_and_remove(
             continue
 
         # ── Execute ──
+        # Store the executed grasp pose for logging
+        detail["grasp_pos"] = list(best["pos"])
+        detail["grasp_quat_ee"] = list(best["quat_ee"])
         if attempt > 0:
             env.reset_robot()
             for _ in range(10):
@@ -2896,6 +2899,9 @@ def execute_push(
             env.step_simulation()
 
         detail["exec_result"] = "executed"
+        detail["descent_point"] = list(dw)
+        detail["z_push"] = float(params["z_push"])
+        detail["centroid_world"] = list(params["centroid_world"])
         executed = True
         attempt_details.append(detail)
         if verbose:

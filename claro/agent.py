@@ -606,6 +606,7 @@ class ClaroAgent:
         # Execute grasp
         sam_mask = det_for_marker.get("mask") if det_for_marker else None
         grasp_success = False
+        grasp_result = {}
 
         if sam_mask is not None and self.graspgen_sampler is not None:
             demo.env.set_recording_motion(True)
@@ -623,6 +624,18 @@ class ClaroAgent:
         self.actions_taken += 1
         self.grasp_attempts += 1
 
+        # Extract executed grasp pose from attempt_details
+        grasp_pose_info = None
+        for att in grasp_result.get("attempt_details", []):
+            if att.get("exec_result") in ("placed", "grasped_dropped", "no_contact"):
+                grasp_pose_info = {
+                    "grasp_pos": att.get("grasp_pos"),
+                    "grasp_quat_ee": att.get("grasp_quat_ee"),
+                    "grasp_angle": att.get("grasp_angle"),
+                    "grasp_conf": att.get("grasp_conf"),
+                }
+                break
+
         self.action_history.append({
             "step_number": self.total_steps,
             "tool": "grasp_and_remove",
@@ -631,6 +644,7 @@ class ClaroAgent:
             "actual_obj_id": actual_obj_id,
             "reasoning": reasoning,
             "success": grasp_success,
+            "grasp_pose": grasp_pose_info,
         })
 
         if grasp_success:
@@ -818,6 +832,17 @@ class ClaroAgent:
         if push_success:
             self.push_successes += 1
 
+        # Extract push pose from attempt_details
+        push_pose_info = None
+        for att in push_result.get("attempt_details", []):
+            if att.get("exec_result") == "executed":
+                push_pose_info = {
+                    "descent_point": att.get("descent_point"),
+                    "z_push": att.get("z_push"),
+                    "centroid_world": att.get("centroid_world"),
+                }
+                break
+
         self.action_history.append({
             "step_number": self.total_steps,
             "tool": "push",
@@ -827,6 +852,7 @@ class ClaroAgent:
             "distance_cm": push_result.get("distance_cm"),
             "reasoning": reasoning,
             "success": push_success,
+            "push_pose": push_pose_info,
         })
 
         if self.verbose:
@@ -932,6 +958,10 @@ def run_claro_episode(
               encoding="utf-8") as f:
         f.write(agent.system_prompt)
 
+    # Create cam_capture directory for per-step RGB-D and state logging
+    cam_capture_dir = os.path.join(ep_dir, "cam_capture")
+    os.makedirs(cam_capture_dir, exist_ok=True)
+
     # Start video recording
     vid_path = f"{base_path}_video.mp4"
     demo.env.camera.start_recording(vid_path)
@@ -944,6 +974,72 @@ def run_claro_episode(
         if log_file is not None:
             log_file.write(msg + "\n")
             log_file.flush()
+
+    def _save_cam_capture(step: int, rgb_img, depth_img, action_record, env):
+        """Save RGB-D, sim state, and action info for this step."""
+        import pybullet as p
+
+        step_prefix = os.path.join(cam_capture_dir, f"step_{step:03d}")
+
+        # Save RGB
+        cv2.imwrite(f"{step_prefix}_rgb.png",
+                    cv2.cvtColor(rgb_img, cv2.COLOR_RGB2BGR))
+
+        # Save depth as 16-bit PNG (millimeters) for lossless storage
+        depth_mm = (depth_img * 1000).astype(np.uint16)
+        cv2.imwrite(f"{step_prefix}_depth.png", depth_mm)
+
+        # Build sim state: 3D pose of every object
+        sim_state = {
+            "step": step,
+            "objects": [],
+        }
+        for oid, oname in zip(env.obj_ids, env.obj_names):
+            try:
+                pos, orn = p.getBasePositionAndOrientation(oid)
+                sim_state["objects"].append({
+                    "obj_id": int(oid),
+                    "name": oname,
+                    "position": list(pos),
+                    "orientation_quat": list(orn),  # [x, y, z, w]
+                })
+            except Exception:
+                pass
+
+        # Add action info if this step had a manipulation
+        if action_record is not None:
+            tool = action_record.get("tool")
+            action_info = {
+                "tool": tool,
+                "success": action_record.get("success"),
+                "object_name": action_record.get("object_name"),
+                "reasoning": action_record.get("reasoning"),
+            }
+            if tool == "grasp_and_remove":
+                action_info["object_id_marker"] = action_record.get("object_id")
+                action_info["object_id_pybullet"] = action_record.get("actual_obj_id")
+                grasp_pose = action_record.get("grasp_pose")
+                if grasp_pose:
+                    action_info["grasp_pos_xyz"] = grasp_pose.get("grasp_pos")
+                    action_info["grasp_quat_ee"] = grasp_pose.get("grasp_quat_ee")
+                    action_info["grasp_angle_deg"] = grasp_pose.get("grasp_angle")
+                    action_info["grasp_confidence"] = grasp_pose.get("grasp_conf")
+            elif tool == "push":
+                action_info["direction"] = action_record.get("direction")
+                action_info["distance_cm"] = action_record.get("distance_cm")
+                action_info["object_id_marker"] = action_record.get("object_id")
+                push_pose = action_record.get("push_pose")
+                if push_pose:
+                    action_info["descent_point_xyz"] = push_pose.get("descent_point")
+                    action_info["push_z"] = push_pose.get("z_push")
+                    action_info["target_centroid_xyz"] = push_pose.get("centroid_world")
+            sim_state["action"] = action_info
+        else:
+            sim_state["action"] = None
+
+        # Write sim state JSON
+        with open(f"{step_prefix}_state.json", "w", encoding="utf-8") as f:
+            json.dump(sim_state, f, indent=2)
 
     try:
         demo.env.reset_robot()
@@ -968,8 +1064,10 @@ def run_claro_episode(
                         print(f"  ✓✓ TARGET IN BASKET! Task completed.")
                     break
 
-            # Capture image
+            # Capture image (RGB + depth from PyBullet)
             rgb, _depth, _seg_fresh = demo.env.camera.get_cam_img()
+            # Also get PyBullet depth (linearized) for saving
+            _, pb_depth, pb_seg = demo.env.camera.get_cam_img_pybullet()
             if initial_seg is not None and agent.actions_taken == 0:
                 seg_pb = initial_seg
             else:
@@ -979,6 +1077,11 @@ def run_claro_episode(
 
             # Agent step
             result = agent.step(rgb, obs_dict, demo)
+
+            # Save cam_capture for this step
+            action_record = result.get("action_record")
+            _save_cam_capture(agent.total_steps, rgb, pb_depth,
+                              action_record, demo.env)
 
             if result.get("done"):
                 fail_reason = result.get("reason")
