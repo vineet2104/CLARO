@@ -200,9 +200,18 @@ def download_random_hdri(
 
 # ── Random table texture (CCO / ambientCG) ──────────────────────
 
-_TABLE_TEXTURE_DIR = os.path.join(
+# Look for textures in repo first, fallback to ~/.cache
+_TABLE_TEXTURE_DIR_LOCAL = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "table_textures_cache", "cco_textures",
+)
+_TABLE_TEXTURE_DIR_HOME = os.path.join(
     os.path.expanduser("~"), ".cache", "robo_blender", "table_textures",
     "cco_textures",
+)
+_TABLE_TEXTURE_DIR = (
+    _TABLE_TEXTURE_DIR_LOCAL if os.path.isdir(_TABLE_TEXTURE_DIR_LOCAL)
+    else _TABLE_TEXTURE_DIR_HOME
 )
 
 
