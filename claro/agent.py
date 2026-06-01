@@ -18,6 +18,19 @@ environment interface with different decision-making logic.
 import json
 import os
 import cv2
+import numpy as _np_json
+
+
+class _NumpyEncoder(json.JSONEncoder):
+    """JSON encoder that handles numpy types."""
+    def default(self, obj):
+        if isinstance(obj, _np_json.integer):
+            return int(obj)
+        if isinstance(obj, _np_json.floating):
+            return float(obj)
+        if isinstance(obj, _np_json.ndarray):
+            return obj.tolist()
+        return super().default(obj)
 import numpy as np
 from typing import Dict, List, Any, Optional, Tuple
 
@@ -1039,7 +1052,7 @@ def run_claro_episode(
 
         # Write sim state JSON
         with open(f"{step_prefix}_state.json", "w", encoding="utf-8") as f:
-            json.dump(sim_state, f, indent=2)
+            json.dump(sim_state, f, indent=2, cls=_NumpyEncoder)
 
     try:
         demo.env.reset_robot()
