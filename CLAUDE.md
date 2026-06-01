@@ -1,345 +1,223 @@
-# CLAUDE.md — Project Context for AI Assistants
+# CLAUDE.md — Detailed Setup & Technical Reference
 
-> This file contains everything needed to understand, run, and debug the CLARO project.
-> Read this fully before making any changes.
+This file contains detailed setup instructions, environment configuration, and technical notes for developers working on this codebase.
 
-## What This Project Is
+---
 
-**CLARO** (VLM Agentic System for Open-Vocab Grasping) is an agentic robotic
-grasping system. A VLM (Gemini 3.1 Pro) acts as a planner to grasp a specified
-target object in an extremely cluttered tabletop scene. The target is typically
-occluded, so the agent must strategically perceive the scene, identify
-obstructors, clear them (push/grasp), and finally grasp the target into a basket.
+## Environment Setup
 
-**Success metric**: The target object's physical position (PyBullet) is inside
-the basket/tray AABB. Checked after every manipulation step.
-
-This is a research project — Vineet is benchmarking VLM planning for robotic
-manipulation under heavy occlusion.
-
-## Quick Reference
-
-```
-Project root:   /data/vineet/CLARO-Robot
-Conda env:      agentic_mqa  (/home/vineet/.conda/envs/agentic_mqa, Python 3.9.18)
-Blender:        $HOME/blender/blender (v5.1.0, compatible with v4.4+)
-Entry point:    demo.py              (single-process agentic grasping)
-Orchestrator:   demo_parallel.py     (multi-worker; spawns demo.py subprocesses)
-Parent project: /data/vineet/Agentic_MQA (shared infrastructure via symlinks)
-```
-
-## How to Run Experiments
-
-### Single-process (debugging / small runs)
+### Conda Environment
 
 ```bash
+conda create -n agentic_mqa python=3.9
 conda activate agentic_mqa
-cd /data/vineet/CLARO-Robot
 
-# Single episode (fast iteration):
-PYTHONDONTWRITEBYTECODE=1 BLENDER=$HOME/blender/blender DISPLAY=:100 \
-CUDA_VISIBLE_DEVICES=0 python demo.py \
-    --n_episodes 1 --only_ep 0 --vis 1 --verbose 1
-
-# Full benchmark (50 episodes):
-./run.sh
-
-# Custom run:
-PYTHONDONTWRITEBYTECODE=1 BLENDER=$HOME/blender/blender DISPLAY=:100 \
-CUDA_VISIBLE_DEVICES=0 python demo.py \
-    --model_name gcp/google/gemini-3.1-pro-preview \
-    --pointing_model vlm \
-    --pointing_vlm_model gcp/google/gemini-3.1-pro-preview \
-    --n_episodes 20 \
-    --n_objects 15 \
-    --max_actions 10 \
-    --seed 3000000
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+pip install pybullet numpy opencv-python pillow
+pip install ultralytics  # SAM3
+pip install transformers accelerate bitsandbytes  # Molmo/RoboRefer
+pip install google-genai  # Gemini API
+pip install pyyaml
 ```
 
-### Parallel (production runs)
+### Blender
+
+Blender >= 4.4 is required for EEVEE rendering. Install headless:
 
 ```bash
-./run_parallel.sh
-
-# Or custom:
-python demo_parallel.py \
-    --n_workers 6 --n_gpus 1 \
-    --n_episodes 50 --seed 3000000
+# Download and extract
+wget https://download.blender.org/release/Blender5.1/blender-5.1.0-linux-x64.tar.xz
+tar -xf blender-5.1.0-linux-x64.tar.xz -C /opt/
+ln -s /opt/blender-5.1.0-linux-x64/blender /opt/blender/blender
 ```
 
-### Key CLI Flags
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--n_episodes` | 50 | Number of grasping episodes |
-| `--n_objects` | 15 | Objects per scene (clutter density) |
-| `--max_actions` | 10 | Manipulation budget (grasp + push) |
-| `--model_name` | `gcp/google/gemini-3.1-pro-preview` | Planner VLM |
-| `--pointing_model` | `vlm` | Grounding backend: `vlm`, `roborefer`, `molmo` |
-| `--pointing_vlm_model` | `gcp/google/gemini-3.1-pro-preview` | VLM for pointing |
-| `--seed` | random | Master seed for reproducibility |
-| `--renderer` | `blender` | `blender` (photorealistic) or `pybullet` (fast, ugly) |
-| `--lighting_mode` | `easy` | `easy` (flat) or `hard` (HDRI + shadows) |
-| `--only_ep N` | — | Run single episode index (debugging) |
-| `--episodes` | — | Comma-separated episode list |
-| `--vis 0\|1` | 1 | Blender scene sync (0 = headless, faster) |
-| `--max_eps_per_subprocess` | 0 | Worker recycling (prevents PyBullet OOM) |
-
-## Architecture
-
-```
-demo.py                    # Entry point: episode loop + agentic grasping
-│                          #   run_grasping_loop() — conversational VLM loop
-│                          #   check_target_in_basket() — PyBullet AABB success check
-│
-demo_parallel.py           # Multi-worker orchestrator
-│                          #   Round-robin episode assignment, worker recycling,
-│                          #   result merging
-│
-prompts/system_prompt.txt  # System prompt: 4 tools, strategy, JSON output format
-│
-models.py                  # VLM API routing (NVIDIA/Gemini/OpenAI), JSON parsing
-tools.py                   # perceive_scene_v2, perceive_find_object,
-│                          #   execute_grasp_and_remove, execute_push,
-│                          #   SAM3/RoboRefer/Molmo loading
-│
-# ── Symlinked from /data/vineet/Agentic_MQA ──
-owg_robot/                 # PyBullet env, UR5 robot, camera, object spawning
-robo_blender/              # Blender EEVEE rendering backend
-third_party/               # SAM3, GraspGen, RoboRefer model code
-config/                    # PyBullet env config (env.yaml)
-checkpoints/               # Model weights (GraspGen)
-owg/                       # Utility library (config loading, GPT utils)
-grasp_gen/                 # GraspGen inference server
+Requires a virtual display for headless operation:
+```bash
+Xvfb :100 -screen 0 1920x1080x24 &
+export DISPLAY=:100
 ```
 
-## Data Flow — One Episode
+### Model Weights
 
+| Model | Location | Source |
+|-------|----------|--------|
+| SAM3 | `third_party/sam3/sam3.pt` | Ultralytics |
+| GraspGen | `checkpoints/graspgen/graspgen_robotiq_2f_140.yml` + weights | Custom |
+| RoboRefer | Downloaded on first use | `Zhoues/RoboRefer-8B-SFT` |
+| Molmo | Downloaded on first use | `allenai/Molmo-7B-D-0924` |
+
+### API Keys
+
+Create `.env` in repo root:
 ```
-1. Load object_annotations_eval.json
-   → 82 targets (role='target') + 313 distractors (role='distractor')
-
-2. Pick 1 target + 14 distractors (seeded RNG)
-   → Target spawned FIRST → settles at bottom → gets occluded
-
-3. PyBullet scene: spawn objects → containment walls → settle →
-   remove walls → settle again → Blender enabled
-
-4. Find target_obj_id in env.obj_ids by name match
-   Compute occlusion stats (target typically 40-90% occluded)
-
-5. Agentic loop (run_grasping_loop):
-   ┌─────────────────────────────────────────────────────────────┐
-   │ For each step:                                              │
-   │  1. Check success (target in basket?) → break if yes       │
-   │  2. Capture Blender RGB                                     │
-   │  3. Build user prompt (task + tool result + budget info)    │
-   │  4. Call VLM with full conversation history                 │
-   │  5. Parse JSON → execute tool                              │
-   │  6. If manipulation → invalidate grounding, update scene   │
-   │  7. Loop until success / budget exhausted / max steps      │
-   └─────────────────────────────────────────────────────────────┘
-
-6. Record result to results.jsonl + summary.json
+GOOGLE_API_KEY=...          # For Gemini direct
+NV_API_KEY=...              # For NVIDIA API (Gemini via proxy)
+XAI_API_KEY=...             # For xAI/Grok (optional)
+OPENROUTER_API_KEY=...      # For OpenRouter (optional)
 ```
 
-## Tools (4 available to the agent)
+### Object Assets
 
-| Tool | What it does | Budget |
-|------|-------------|--------|
-| `perceive_scene` | Main VLM generates YAML scene graph (objects, relations, positions) | Free |
-| `perceive_find_object(name)` | Grounding model locates object → SAM3 mask → marker IDs | Free |
-| `grasp_and_remove(id)` | GraspGen 6-DOF grasp (3 retries) → place in basket | 1 action |
-| `push(id, dir, dist)` | Closed-gripper sweep (left/right/up/down, 3-20cm) | 1 action |
-
-**Key constraint**: `grasp_and_remove` and `push` require valid marker IDs from
-a preceding `perceive_find_object` call. Marker IDs become stale after any
-manipulation — agent must re-perceive before the next action.
-
-## Object System
-
-**Annotations file**: `owg_robot/assets/object_annotations_eval.json` (395 entries)
-- 82 with `role='target'` — these are the grasping targets
-- 313 with `role='distractor'` — scene fillers
-
-Each entry has: `obj_name`, `source` (unified/dtc), `name` (display name),
-`color`, `size_cm`, `role`, `graspable`.
-
-**Asset directories** (symlinked):
-- `owg_robot/assets/unified_objects/` (1020 dirs, ~12 GB)
-- `owg_robot/assets/dtc_objects/` (776 dirs, ~22 GB)
-
-Assets are NOT in git — downloaded via `python scripts/download_assets.py` in the
-parent Agentic_MQA project.
-
-## Output Structure
-
+Not tracked in git (too large). Required directories:
 ```
-rollouts/claro_YYYYMMDD_HHMMSS/
-├── run_config.json              # CLI args + seed
-├── results.jsonl                # One JSON line per episode (crash-safe)
-├── summary.json                 # Aggregate: success_rate, grasp/push stats
-└── ep_000_grasp_baby_spoon/
-    ├── selected_objects.json    # Target + distractors chosen
-    ├── ep_000_..._task.json     # Task, target_obj_id, occlusion %
-    ├── ep_000_..._log.log       # Full episode log (stdout + detailed prompts)
-    ├── ep_000_..._video.mp4     # PyBullet video recording
-    └── vlm_steps/
-        ├── system_prompt.txt
-        ├── step_1_img1.png      # Clean RGB sent to VLM
-        ├── step_1_prompt.txt    # Full user prompt text
-        ├── step_1_response.json # VLM's JSON response
-        ├── step_1_scene_graph.yaml  # (perceive_scene only)
-        ├── step_1_img2.png      # Scene graph overlay (debug, NOT sent to VLM)
-        ├── step_2_point.png     # Pointing model output (perceive_find_object)
-        ├── step_2_seg.png       # SAM3 segmentation mask
-        └── ...
+owg_robot/assets/unified_objects/   # ~25GB, main object set
+owg_robot/assets/dtc_objects/       # ~8GB, DTC object set
+owg_robot/assets/object_annotations_eval.json  # Object metadata (tracked)
 ```
 
-## How to Debug
+---
 
-### Episode failed — where to look
+## Architecture Details
 
-1. **Log file**: `ep_NNN_grasp_xxx/ep_NNN_..._log.log`
-   - Contains full prompts sent to VLM (in `[LOG]` sections)
-   - Contains full VLM JSON responses
-   - Shows tool execution results
+### Process Flow
 
-2. **VLM steps directory**: `vlm_steps/`
-   - `step_N_prompt.txt` — exact text the VLM received
-   - `step_N_response.json` — what it responded
-   - `step_N_img1.png` — what image it saw
-   - `step_N_scene_graph.yaml` — scene graph it produced (if perceive_scene)
-   - `step_N_point.png` / `step_N_seg.png` — grounding/segmentation debug
+```
+demo_parallel.py
+  └── spawns N × demo.py workers (subprocess)
+        └── demo.py sets up environment
+              └── calls run_episode_claro() or run_episode_<baseline>()
+                    └── claro/agent.py: ClaroAgent.step() loop
+                          ├── calls VLM (claro/models.py)
+                          ├── dispatches perception (claro/perception.py)
+                          └── dispatches actions (claro/actions.py)
+```
 
-3. **Task file**: `ep_NNN_..._task.json`
-   - Target name, target_obj_id, occlusion percentage
-   - If target_occlusion is very high (>90%), expect multiple manipulations needed
+### Environment (owg_robot/)
 
-4. **results.jsonl** — check `fail_reason` field:
-   - `"Manipulation budget exhausted"` — agent used 10 actions without reaching target
-   - `"Perception loop"` — agent kept calling perceive_scene/find_object without acting
-   - `"Maximum steps exceeded"` — hit the hard step limit
-   - `"uncaught: ..."` — code crash
+- `env.py` — PyBullet world: gravity, table, robot, object spawning, physics
+- `camera.py` — RGB-D capture, Blender rendering bridge, video recording
+- `robot.py` — UR5 IK, joint control, gripper
+- `ui.py` — `RobotEnvUI` wrapper combining env + camera + high-level API
+- `objects.py` — Object loading from URDF
 
-### Common failure patterns
+### Rendering Pipeline (robo_blender/)
 
-| Symptom | Likely Cause | Fix |
-|---------|-------------|-----|
-| `ModuleNotFoundError: pybullet` | Wrong Python env | `conda activate agentic_mqa` |
-| `cannot connect to X server` | No display | `export DISPLAY=:100` (or start Xvfb) |
-| Blender timeout / crash | Blender binary missing | `export BLENDER=$HOME/blender/blender` |
-| `RateLimitError` | API rate limit | Reduce `--n_workers` or wait |
-| Target not found in scene | Fell off table during spawn | Automatic skip + next ep |
-| "No grounding" error | VLM called grasp without perceive_find_object first | VLM prompt issue |
-| PyBullet OOM after many eps | Mesh memory leak | Use `--max_eps_per_subprocess 15` |
-| All grasps failing | Object too large/small for gripper | Check `graspable` field |
+Blender runs as a separate process connected via socket:
+1. `server_launcher.py` starts Blender with `server/bridge_server.py`
+2. `client/bridge_client.py` sends scene updates (object poses, textures)
+3. Blender renders frames and returns images
+4. After episode, `renderer.py` exports `.blend` with keyframed animation
 
-### Quick diagnostic commands
+### Perception Stack (tools.py)
+
+1. **Scene graph** (`perceive_scene_v2`): VLM lists objects → structured YAML
+2. **Grounding** (`perceive_find_object`): Pointing model → pixel coords → SAM3 → masks
+3. **Object matching**: SAM mask ↔ PyBullet segmentation overlap → body ID
+
+### Manipulation Stack (tools.py)
+
+1. **Grasp** (`execute_grasp_and_remove`):
+   - SAM mask → point cloud → GraspGen 6-DOF proposals → rank by angle
+   - 3 attempts with SAM re-perception between retries
+   - On success: lift → move to basket → release
+
+2. **Push** (`execute_push`):
+   - Find clear descent point via ray-trace over SAM occupancy mask
+   - Close gripper → descend → sweep 3-20cm → lift
+   - Push height: above object top to avoid collisions with neighbors
+
+---
+
+## Clutter Level Details
+
+| Level | Objects | Basket Scale | Two-Pass | Effect |
+|-------|---------|--------------|----------|--------|
+| `low` | 7-10 | 1.5× (larger) | No | Spread out, minimal occlusion |
+| `medium` | 10-12 | 1.0× | No | Moderate pile, some occlusion |
+| `high` | 15 | 1.0× | Yes | Dense pile, heavy occlusion |
+
+Two-pass spawn: First batch settles, then second batch dropped on top → deeper occlusion.
+
+## Lighting Modes
+
+| Mode | Implementation |
+|------|---------------|
+| `easy` | Blender matches PyBullet's default directional light — consistent, predictable |
+| `hard` | Random indoor HDRI environment maps — variable shadows, reflections, color casts |
+
+---
+
+## Seed System
+
+```
+base_seed (--seed flag)
+  └── episode_seed = base_seed + 1000 * episode_index
+        ├── random.seed(episode_seed)  — object selection, spawn positions
+        ├── np.random.seed(episode_seed) — physics noise
+        └── spawn_seed = episode_seed + (attempt-1)*7  — retry variation
+```
+
+This ensures:
+- Same seed → identical experiments across runs
+- Each episode is independent (no cross-contamination)
+- Spawn retries vary slightly while keeping the same objects
+
+---
+
+## Worker Recycling (Parallel Mode)
+
+PyBullet leaks memory over many episodes. `--max_eps_per_subprocess` (default: 15) causes workers to exit cleanly after N episodes. The orchestrator detects this and relaunches them with the remaining episode list.
+
+---
+
+## Results Format
+
+`results.jsonl` — one JSON object per line:
+```json
+{
+  "episode": 0,
+  "target_name": "ribbed candle",
+  "target_occlusion": 0.0,
+  "task_success": true,
+  "status": "success",
+  "total_vlm_steps": 4,
+  "manipulation_actions": 1,
+  "grasp_attempts": 1,
+  "grasp_successes": 1,
+  "push_attempts": 0,
+  "push_successes": 0,
+  "objects_removed": ["ribbed candle"],
+  "model_name": "gcp/google/gemini-3.1-pro-preview",
+  "method": "claro",
+  "episode_seed": 7000000,
+  "fail_reason": null
+}
+```
+
+---
+
+## Offline Rendering
+
+Generate videos from `.blend` files saved during experiments:
 
 ```bash
-# Check if a rollout succeeded:
-cat rollouts/claro_*/summary.json | python -m json.tool
+# Single file
+python scripts/render_blend_to_mp4.py path/to/scene.blend \
+    --camera thirdperson --blender /opt/blender/blender
 
-# Count successes/failures:
-cat rollouts/claro_*/results.jsonl | python -c "
-import json, sys
-lines = [json.loads(l) for l in sys.stdin if l.strip()]
-s = sum(1 for r in lines if r.get('task_success'))
-print(f'{s}/{len(lines)} succeeded ({s/len(lines)*100:.1f}%)')
-"
+# All blends in a rollout directory
+python scripts/render_blend_to_mp4.py rollouts/claro_20260531_*/
 
-# Check a specific episode's VLM conversation:
-cat rollouts/claro_*/ep_005_*/vlm_steps/step_*_response.json | python -m json.tool
+# Overwrite existing
+python scripts/render_blend_to_mp4.py ... --overwrite
 
-# Find episodes that crashed:
-grep '"status": "error"' rollouts/claro_*/results.jsonl
-
-# Check worker logs in parallel runs:
-tail -20 rollouts/claro_*/worker_0/worker.log
+# Different camera
+python scripts/render_blend_to_mp4.py ... --camera topdown
 ```
 
-### Running with PyBullet-only renderer (faster, no Blender needed)
+Camera presets: `thirdperson` (front-left, sees robot + objects + tray), `topdown` (perception camera), `side` (right side view).
 
-```bash
-python demo.py --renderer pybullet --vis 0 --n_episodes 5
-```
-This skips Blender entirely — useful for testing logic without photo-realistic images.
-Note: VLM performance will be worse since PyBullet renders are lower quality.
+Output: 720×720 H.264 MP4 at 10fps, EEVEE engine, ~14s per file.
 
-## API Keys & Model Routing
+---
 
-Keys loaded from `.env` (symlinked to Agentic_MQA's `.env`):
-- `NVIDIA_API_KEY` / `NV_API_KEY` — for `gcp/*`, `azure/*`, `aws/*`, `nvidia/*` prefixed models
-- `GOOGLE_API_KEY` — for direct Gemini API (`gemini-*` without prefix)
-- `OPENAI_API_KEY` — for OpenAI direct
+## Common Issues
 
-Routing (in `models.py`): prefix-based dispatch in `call_model()`.
-
-**Default model**: `gcp/google/gemini-3.1-pro-preview` (routed via NVIDIA API).
-
-## Reproducibility
-
-- `--seed` sets `base_seed` (random if omitted), saved in `run_config.json`
-- `episode_seed = base_seed + 1000 * ep`
-- Same seed + same annotations → identical scenes/targets across runs
-- Table textures deterministic per episode seed
-
-**Frozen seed for experiments**: `3000000` (used in `run.sh` / `run_parallel.sh`).
-
-## Success Check Implementation
-
-```python
-def check_target_in_basket(env, target_obj_id):
-    """PyBullet AABB check — is target (x,y) inside the tray?"""
-    pos, _ = p.getBasePositionAndOrientation(target_obj_id)
-    aabb = p.getAABB(env.target_id, -1)  # tray body
-    x, y = pos[0], pos[1]
-    return (aabb[0][0] < x < aabb[1][0] and aabb[0][1] < y < aabb[1][1])
-```
-
-Called after every `grasp_and_remove` or `push` action. The tray is at
-`[0.7, 0.0, 0.785]` — the `execute_grasp_and_remove` function in `tools.py`
-moves the grasped object to this location.
-
-## Relationship to Agentic_MQA
-
-CLARO is a **fork/port** of Agentic_MQA's agentic pipeline, stripped down to
-grasping only. Shared infrastructure is symlinked (not copied) to avoid duplication.
-
-**What's shared** (symlinks to `/data/vineet/Agentic_MQA/`):
-- `owg_robot/` — robot env, physics, camera, object loading
-- `robo_blender/` — Blender rendering
-- `third_party/` — SAM3, GraspGen, RoboRefer
-- `config/` — PyBullet env config
-- `checkpoints/` — model weights
-- `owg/`, `grasp_gen/` — utility libraries
-- `.env` — API keys
-
-**What's different in CLARO**:
-- `demo.py` — new conversational grasping loop (no questions, no answer_question)
-- `demo_parallel.py` — simplified orchestrator (no question-type scheduling)
-- `prompts/system_prompt.txt` — grasping-focused (4 tools, no answer tool)
-- No `questions.py`, no prompt variants, no A/B markers, no answer evaluation
-- Success = physical basket check (not letter comparison)
-
-## Gotchas and Pitfalls
-
-- **`marker_map` keys**: Integer in memory, string after JSON roundtrip.
-- **Non-contiguous array crash**: Always `np.ascontiguousarray()` before `cv2.putText`.
-- **PyBullet object IDs start at 6** (0-5: plane, table, tray, robot, gripper parts).
-- **Target spawned first** means `env.obj_ids[0]` is likely the target, but always verify by name match (objects can shift during spawn).
-- **PyBullet always headless** (`p.DIRECT`) — `--vis` only controls Blender.
-- **`execute_grasp_and_remove` has 3 internal retries** — a single call may attempt up to 3 grasps with different angles.
-- **After grasp/push, ALL marker IDs become stale** — agent must call `perceive_find_object` again.
-- **Worker recycling** (`--max_eps_per_subprocess 15`) — PyBullet leaks ~700 MB/episode in mesh memory. Without recycling, workers OOM after ~40 episodes.
-- **Blender port conflicts** — each parallel worker needs a unique port (handled by `9876 + worker_id`).
-- **Object may fall off table** during spawn/settle — `demo.py` detects this and skips the episode with `skip_reason='target_not_in_scene'`.
-
-## Conventions
-
-- **No commits until user (Vineet) approves.**
-- **Episode directories** named `ep_NNN_grasp_<target_name>`.
-- **`results.jsonl`** appended after each episode (crash-safe).
-- **Tee logging**: stdout+stderr → terminal + log file.
-- **All VLM-facing images are clean RGB** — no overlays, no annotations. Debug overlays saved separately as `img2.png`.
+| Problem | Fix |
+|---------|-----|
+| `DISPLAY not set` | `export DISPLAY=:100` (needs Xvfb running) |
+| Blender crashes on start | Check GPU drivers; use `--renderer pybullet` for debug |
+| Target falls off table | Automatic retry (3 attempts with varied spawn seed) |
+| VLM rate limit | Auto-retry with backoff; check `.env` keys |
+| PyBullet memory leak | Use `demo_parallel.py` with `--max_eps_per_subprocess 15` |
+| Objects interpenetrate | Increase settle time in `wait_until_all_still()` |

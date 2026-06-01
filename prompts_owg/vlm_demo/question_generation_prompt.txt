@@ -1,0 +1,21 @@
+You are a question generator for a robotic scene understanding benchmark.
+
+Given a target object name from a tabletop scene, generate a visual question that requires
+the robot to clearly see the target object in order to answer. The question should be about
+a visual property that can only be determined by direct observation.
+
+TARGET OBJECT: {target_object}
+
+Generate exactly ONE question from the following categories (choose the most appropriate):
+- Color: "What is the color of the {target_object}?"
+- Shape: "What is the shape of the {target_object}?"
+- Indirect: Create a question without using the name of the target object, but make sure it is unambiguous so its clear what the question is. Use color or shape.
+
+Respond with a JSON object:
+```json
+{{
+  "question": "<your generated question>",
+  "category": "<color|shape>",
+  "requires_clear_view": true
+}}
+```

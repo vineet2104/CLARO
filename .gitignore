@@ -1,30 +1,70 @@
-# Rollout outputs
+# ─── Rollout outputs ───────────────────────────────────────────────
 rollouts/
 
-# Python
+# ─── Debug/scratch files ───────────────────────────────────────────
+scripts-to-ignore/
+
+# ─── Agent workspace (MILA bot) ───────────────────────────────────
+D0ANCTX3N3T/
+events/
+scratch/
+MEMORY.md
+SYSTEM.md
+
+# ─── Python ────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
 *.pyo
+*.egg-info/
+*.eggs/
+.pytest_cache/
 
-# Environment
+# ─── Environment / secrets ─────────────────────────────────────────
 .env
 
-# Symlinked dirs (tracked in parent project)
-owg_robot
-robo_blender
-third_party
-config
-checkpoints
-owg
-grasp_gen
--e 
-# Slack bot workspace
-D0ANCTX3N3T/
-D0AR8KMU2H2/
-events/
+# ─── Large binary assets (track with LFS or exclude) ──────────────
+owg_robot/assets/unified_objects/
+owg_robot/assets/dtc_objects/
+owg_robot/assets/sungsu_objects/
+owg_robot/assets/ycb_objects/
+owg_robot/assets/urdf/g1_humanoid/
+third_party/sam3/
+third_party/grconvnet/
+checkpoints/
 
-# Stale git artifacts
+# ─── Build artifacts ──────────────────────────────────────────────
+_torch_ext_cache/
+_ext.so
+*.so
+
+# ─── Symlinks / temp files ────────────────────────────────────────
+attach_videos
+
+# ─── Temporary / OS files ─────────────────────────────────────────
+.DS_Store
+*.swp
+*.swo
+*.bak
+*~
+.vscode/
+.idea/
+
+# ─── Media files in repo root (should not be committed) ───────────
+/*.mp4
+/*.png
+/*.log
+/*.blend
+
+# ─── Duplicates / copies ──────────────────────────────────────────
+owg_robot/assets/urdf/objects/mesh copy/
+
+# ─── Blender cache ────────────────────────────────────────────────
+table_textures_cache/
+
+# ─── Git internals that leaked into working tree ──────────────────
 HEAD
 description
+branches/
 hooks/
 info/
+refs/

@@ -53,6 +53,7 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
 
     cmd = [
         python_exe, "demo.py",
+        "--method", args.method,
         "--model_name", args.model_name,
         "--n_episodes", str(args.n_episodes),
         "--seed", str(args.seed),
@@ -67,13 +68,17 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
         "--use_planes", str(args.use_planes),
         "--num_pc_points", str(args.num_pc_points),
         "--two_pass_spawn", str(args.two_pass_spawn),
+    ]
+    if args.clutter_level:
+        cmd.extend(["--clutter_level", args.clutter_level])
+    cmd.extend([
         # Parallel-specific
         "--output_dir", worker_dir,
         "--worker_id", str(worker_id),
         "--blender_port", str(9876 + worker_id),
         "--episodes", ",".join(str(e) for e in episodes),
         "--max_eps_per_subprocess", str(args.max_eps_per_subprocess),
-    ]
+    ])
     if args.annotations:
         cmd.extend(["--annotations", args.annotations])
     if args.graspgen_config:
@@ -258,6 +263,9 @@ def merge_results(save_dir: str, n_workers: int):
 def parse_args():
     p = argparse.ArgumentParser(
         description="CLARO parallel orchestrator")
+    p.add_argument("--method", type=str, default="claro",
+                   choices=["claro"],
+                   help="Method to run across workers.")
     p.add_argument("--n_workers", type=int, default=4)
     p.add_argument("--n_gpus", type=int, default=1)
     p.add_argument("--n_episodes", type=int, default=50)
@@ -279,6 +287,8 @@ def parse_args():
     p.add_argument("--use_planes", type=int, default=1)
     p.add_argument("--num_pc_points", type=int, default=4000)
     p.add_argument("--two_pass_spawn", type=int, default=0)
+    p.add_argument("--clutter_level", type=str, default=None,
+                   choices=["low", "medium", "high"])
     p.add_argument("--annotations", type=str,
                    default="./owg_robot/assets/object_annotations_eval.json")
     p.add_argument("--graspgen_config", type=str,

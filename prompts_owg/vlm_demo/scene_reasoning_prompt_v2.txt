@@ -1,0 +1,22 @@
+QUESTION: {question}
+TYPE: {question_type} — {type_specific_constraint}
+OPTIONS: {answer_options}
+
+== SCENE GRAPH (your mental map) ==
+{scene_graph_block}
+
+== YOUR NOTES FROM LAST TURN ==
+{agent_notes_block}
+
+== LONGTERM CONTEXT ==
+{longterm_summary_block}
+
+== GROUNDING RESULT (latest perceive_find_object) ==
+{grounding_result_block}
+
+{ab_targets_block}
+
+== STEP INFO ==
+Step {step} | Budget: {remaining_budget} of {max_budget} manipulation actions left (perception is free) | Last tool: {last_tool}
+
+Respond with ONE JSON object. Required fields: tool, reasoning, plan (first turn) or updated plan / belief if they change.
