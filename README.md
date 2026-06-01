@@ -94,16 +94,11 @@ This installs `grasp_gen` with additional dependencies (diffusers, hydra-core, s
 
 ### 4. Blender (headless rendering)
 
-```bash
-# Download Blender 5.1
-wget https://download.blender.org/release/Blender5.1/blender-5.1.0-linux-x64.tar.xz
-tar -xf blender-5.1.0-linux-x64.tar.xz -C /opt/
-mkdir -p /opt/blender && ln -sf /opt/blender-5.1.0-linux-x64/blender /opt/blender/blender
+Blender >= 4.4 is required. It is already installed system-wide at `/opt/blender/blender`. Set the environment variable before running experiments:
 
-# Virtual display (required for headless servers)
-apt install -y xvfb
-Xvfb :100 -screen 0 1920x1080x24 &
-export DISPLAY=:100
+```bash
+export BLENDER=/opt/blender/blender
+export DISPLAY=:100   # Xvfb virtual display (already running on the cluster)
 ```
 
 ### 5. API Keys
