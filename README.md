@@ -83,14 +83,21 @@ pip install google-genai==1.47.0 openai==2.24.0 httpx==0.28.1
 pip install open3d==0.18.0 trimesh==4.6.4
 ```
 
-### 3. GraspGen (6-DOF grasp generation)
+### 3. GraspGen and PointNet2 (6-DOF grasp generation)
 
 ```bash
+# PointNet2 CUDA ops (requires nvcc / CUDA toolkit)
+cd third_party/pointnet2_ops
+pip install .
+cd ../..
+
+# GraspGen
 cd third_party/graspgen
 pip install -e .
+cd ../..
 ```
 
-This installs `grasp_gen` with additional dependencies (diffusers, hydra-core, spconv-cu120, etc.).
+PointNet2 compiles CUDA kernels for ball query / grouping / sampling. Requires `nvcc` matching your PyTorch CUDA version. GraspGen installs additional dependencies (diffusers, hydra-core, spconv-cu120, etc.).
 
 ### 4. Blender (headless rendering)
 
