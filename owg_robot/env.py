@@ -1485,6 +1485,9 @@ class Environment:
             self.step_simulation()
         self.move_ee([x, y, 1.25, orn])
 
+        # settle the scene
+        self.dummy_simulation_steps(40)
+
         # check if the object has been grasped and lifted off the table
         grasped_id = self.check_grasped_id()
         grasped_obj_id = None
@@ -1605,6 +1608,100 @@ class Environment:
 
         return False, False
 
+    def pick_obj_by_grasps(self,
+                        grasps: list,
+                        vis: bool = False,
+                        grasp_indices: Optional[List[int]] = None):
+        """
+        Pick an object using a provided grasp list
+        """
+        success_grasp, grasped_obj_id = False, None
+
+        assert grasps is not None, "First have to set grasps with env.set_obj_grasps()"
+        if grasp_indices is not None:
+            # Re-ranking grasps
+            grasps = [grasps[i] for i in grasp_indices]
+
+        max_attempts = self.N_GRASP_ATTEMPTS
+        grasps = grasps[:max_attempts]
+
+        LID = []
+        for j, g in enumerate(grasps, start=1):
+            x, y, z, yaw, opening_len, obj_height = g
+
+            if vis:
+                if len(LID) > 0:
+                    self.remove_drawing(LID)
+                    LID = []
+                LID = self.draw_predicted_grasp(g,
+                                                color=[0, 1, 0],
+                                                lineIDs=LID)
+                self.dummy_simulation_steps(10)
+
+            success_grasp, grasped_obj_id = self.grasp((x, y, z), yaw,
+                                            opening_len, obj_height)
+
+            if success_grasp and grasped_obj_id is not None:
+                if vis:
+                    self.remove_drawing(LID)
+                return True, grasped_obj_id, g
+            
+            print(f"Grasp attempt {j}/{max_attempts} failed.")
+
+        if len(grasps) < max_attempts:
+            print(f"[Grasp] No more grasps available "
+                f"({len(grasps)}/{max_attempts} attempts used).")
+
+        if vis:
+            self.remove_drawing(LID)
+            self.dummy_simulation_steps(10)
+
+        return success_grasp, grasped_obj_id, None
+
+    def put_grasps_in_tray(self,
+                        grasps: list,
+                        debug: bool = False,
+                        vis: bool = False,
+                        grasp_indices: Optional[List[int]] = None):
+        """
+        Pick using a provided grasp list and place the actually grasped object into the tray.
+        """
+        success_grasp, success_target = False, False
+
+        # pick object by grasp
+        success_grasp, grasped_obj_id, grasp = self.pick_obj_by_grasps(
+            grasps, vis=vis, grasp_indices=grasp_indices)
+
+        if not success_grasp or grasped_obj_id is None or grasp is None:
+            print("[Grasp] Grasping failed. Exiting.")
+            return False, False
+
+        # Move object to target zone
+        x, y, z, yaw, opening_len, obj_height = grasp
+        z_offset = self.calc_z_offset(opening_len)
+        y_drop = self.TARGET_ZONE_POS[2] + z_offset + obj_height + 0.15
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        #self.move_arm_away()
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], 1.25, y_orn])
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], y_drop, y_orn])
+        self.move_gripper(0.085)
+        self.move_ee([
+            self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1],
+            self.GRIPPER_MOVING_HEIGHT, y_orn
+        ])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        if self.check_target_reached(grasped_obj_id):
+            success_target = True
+
+        return success_grasp, success_target
+
     def pick_obj_by_id(self,
                        obj_id: int,
                        vis: bool = False,
@@ -1620,7 +1717,7 @@ class Environment:
             # re-ranking grasps
             grasps = [grasps[i] for i in grasp_indices]
         LID = []
-        for j, g in enumerate(grasps):
+        for j, g in enumerate(grasps, start=1):
             x, y, z, yaw, opening_len, obj_height = g
 
             if vis:

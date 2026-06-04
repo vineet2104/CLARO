@@ -312,16 +312,16 @@ class RobotEnvUI:
         Generate GR-ConvNet grasps for each SAM mask.
 
         Assumes:
-            obs["sam_masks"] exists and has shape (N, H, W).
+            obs["masks"] exists and has shape (N, H, W).
 
         Returns:
             grasps:      marker_id -> grasps
             grasp_rects: marker_id -> grasp_rects
         """
-        if "sam_masks" not in obs:
-            raise KeyError("obs['sam_masks'] is missing. Generate SAM masks before setup_sam_grasps().")
+        if "masks" not in obs:
+            raise KeyError("obs['masks'] is missing. Generate SAM masks before setup_sam_grasps().")
 
-        sam_masks = np.asarray(obs["sam_masks"], dtype=bool)
+        sam_masks = np.asarray(obs["masks"], dtype=bool)
 
         grasps = {}
         grasp_rects = {}
@@ -427,126 +427,6 @@ class RobotEnvUI:
 
         return grasps, grasp_rects
     
-    # Sungsu: SAM3's marker_id --> pybullet's obj_id
-    def match_mask_to_obj_id(self, det_mask, seg):
-        det_mask = np.asarray(det_mask).astype(bool)
-        seg = np.asarray(seg)
-
-        if det_mask.shape[:2] != seg.shape[:2]:
-            det_mask = cv2.resize(
-                det_mask.astype(np.uint8),
-                (seg.shape[1], seg.shape[0]),
-                interpolation=cv2.INTER_NEAREST,
-            ).astype(bool)
-
-        actual_obj_id = None
-        actual_obj_name = None
-        best_overlap = 0
-
-        for oid, oname in zip(self.env.obj_ids, self.env.obj_names):
-            env_mask = (seg == oid)
-            overlap = int(np.logical_and(det_mask, env_mask).sum())
-
-            if overlap > best_overlap:
-                best_overlap = overlap
-                actual_obj_id = oid
-                actual_obj_name = oname
-
-        return actual_obj_id, actual_obj_name, best_overlap
-
-    # Sungsu: convert action with marker_id into action with obj_id 
-    def convert_sam_action(
-        self,
-        action: Dict[str, Any],
-        obs: Dict[str, Any],
-        grasps: Dict[int, Any],
-        grasp_rects: Dict[int, Any],
-    ):
-        """
-        Convert OWG action from SAM marker IDs to PyBullet object IDs.
-
-        Before:
-            action["input"]     = marker_id
-            action["target_id"] = target_marker_id
-
-        After:
-            action["input"]     = actual_obj_id
-            action["target_id"] = actual_target_id
-        """
-        if action.get("action") == "fail":
-            return action
-
-        sam_masks = np.asarray(obs["sam_masks"], dtype=bool)
-
-        marker_id = int(action["input"])
-        target_marker_id = int(action["target_id"])
-
-        if marker_id < 1 or marker_id > len(sam_masks):
-            return {
-                "action": "fail",
-                "reason": f"Marker ID {marker_id} is out of range. num_masks={len(sam_masks)}",
-            }
-
-        if target_marker_id < 1 or target_marker_id > len(sam_masks):
-            return {
-                "action": "fail",
-                "reason": f"Target marker ID {target_marker_id} is out of range. num_masks={len(sam_masks)}",
-            }
-
-        # Need generated grasps only for the object we will manipulate.
-        if marker_id not in grasps or marker_id not in grasp_rects:
-            return {
-                "action": "fail",
-                "reason": f"Marker ID {marker_id} has no generated grasps.",
-            }
-
-        det_mask = sam_masks[marker_id - 1]
-        target_det_mask = sam_masks[target_marker_id - 1]
-
-        actual_obj_id, actual_obj_name, best_overlap = self.match_mask_to_obj_id(
-            det_mask,
-            obs["seg"],
-        )
-
-        actual_target_id, actual_target_name, target_overlap = self.match_mask_to_obj_id(
-            target_det_mask,
-            obs["seg"],
-        )
-
-        if actual_obj_id is None or actual_target_id is None:
-            return {
-                "action": "fail",
-                "reason": (
-                    f"Could not map marker IDs to PyBullet IDs. "
-                    f"marker_id={marker_id}, overlap={best_overlap}; "
-                    f"target_marker_id={target_marker_id}, overlap={target_overlap}"
-                ),
-            }
-
-        # Store selected grasps under the actual PyBullet object ID for execution.
-        self.env.set_obj_grasps(
-            actual_obj_id,
-            grasps[marker_id],
-            grasp_rects[marker_id],
-        )
-
-        # Keep marker IDs for debugging.
-        action["marker_id"] = marker_id
-        action["target_marker_id"] = target_marker_id
-
-        # Convert to execution IDs.
-        action["input"] = actual_obj_id
-        action["target_id"] = actual_target_id
-
-        print(
-            f"[marker->actual] marker {marker_id} -> {actual_obj_id} "
-            f"({actual_obj_name}), overlap={best_overlap}; "
-            f"target marker {target_marker_id} -> {actual_target_id} "
-            f"({actual_target_name}), overlap={target_overlap}"
-        )
-
-        return action
-
     # ── GraspGen constants (see GraspGen_TUNING.MD) ──────────────────────
     _GRIPPER_DEPTH    = 0.195   # Robotiq 2F-140 base → contact along +Z
     _MAX_APPROACH_DEG = 60.0    # reject grasps steeper than this from vertical
@@ -732,38 +612,40 @@ class RobotEnvUI:
             time.sleep(1)
             self.env.remove_drawing(LID)
 
-    def step(self, action):
-        '''
-        Wrapper around OWG action predictions and implemented robot primitives.
+    # Sungsu: New step logic without gt obj_id.
+    def step(self, action, grasps):
+        """
+        Execute OWG action using whatever IDs action uses.
+            - SAM mode: action["input"] is marker_id and grasps is marker_id -> grasp list
+            - GT mode:  action["input"] is obj_id and grasps is obj_id -> grasp list
+        """
+        if action["action"] in ("remove", "pick"):
+            action_id = int(action["input"])
+            target_id = int(action["target_id"])
 
-        Args:
-          action: Predicted action by OWG 
-            - `action`: `pick` to put target in tray.
-            - `input`: The object ID of object to manipulate.
-        '''
-        #for attempt in range(self.cfg.n_action_attempts):
-        if action['action'] == 'remove' or action['action'] == 'pick':
-            success_grasp, success_target = self.env.put_obj_in_tray(
-                action['input'], grasp_indices=action['grasps'])
+            success_grasp, success_target = self.env.put_grasps_in_tray(
+                grasps[action_id], grasp_indices=action.get("grasps", None))
+        else:
+            print(f"[Action] Unknown action type: {action.get('action')}")
+            success_grasp, success_target = False, False
+
         for _ in range(30):
             self.env.step_simulation()
 
         if not success_grasp or not success_target:
-            print(f'Action failed...')
+            print("[Action] Action failed.")
             success, done = False, False
 
-        elif action['input'] != action['target_id']:
-            # successfull action, but not terminal
-            print(f'Done {action["action"]} {action["input"]}')
+        elif action_id != target_id:
+            print(f'Done {action["action"]} {action_id}')
             success, done = True, False
 
         else:
-            # successfull terminal action
-            print(f'Done {action["action"]} {action["input"]}')
+            print(f'Done {action["action"]} {action_id}')
             success, done = True, True
 
         return success, done
-    
+  
 # Sungsu's help functions
     def close(self):
         """Cleanly destroy the physics world and shut down any renderers."""
@@ -988,96 +870,107 @@ class RobotEnvUI:
         # start video recording
         self.env.camera.start_recording(vid_path)
 
-        # ground-truth target id (from the simulator scene)
-        target_name_prompt = target_name.replace("_", " ")
-        try:
-            gt_target_id = self.env.obj_ids[self.env.obj_names.index(target_name)]
-        except ValueError:
-            raise ValueError(f"target_name={target_name_prompt} not found in env.obj_names")
-        
-        # ask user for command
-        self.env.reset_robot()
-
         # actual query
         # call OWG Policy to predict next action
         status = "fail"
         fail_reason = None
         steps = 0
-    
-        while steps < max_actions:
-            grounding_path = os.path.join(viz_dir, f"step_{steps}_grounding.png")
-            grasp_path     = os.path.join(viz_dir, f"step_{steps}_grasp_ranking.png")
 
-            self.env.reset_robot()
-            obs = self.update()
-
-            # SUNGSU: check success BEFORE acting (follow CLARO)
-            if steps > 0 and self._default_check_success(gt_target_id):
-                status = "success"
-                fail_reason = None
-                print("✓✓ TARGET IN BASKET! Task completed.")
-                break
+        try:
+            # ground-truth target id (from the simulator scene)
+            target_name_prompt = target_name.replace("_", " ")
+            try:
+                gt_target_id = self.env.obj_ids[self.env.obj_names.index(target_name)]
+            except ValueError:
+                raise ValueError(f"target_name={target_name_prompt} not found in env.obj_names")
             
-            # Sungsu: use SAM3 instead of GT masks
-            if self.sam3_segmentator is None:
-                raise RuntimeError("sam3_segmentator is not loaded. Assign it before running OWG-SAM.")
-                       
-            sam_results = self.sam3_segmentator.predict(obs["image"], half=False)
-            obs["sam_masks"] = sam_results["sam_masks"]
+            # ask user for command
+            self.env.reset_robot()
+        
+            while steps < max_actions:
+                grounding_path = os.path.join(viz_dir, f"step_{steps}_grounding.png")
+                grasp_path     = os.path.join(viz_dir, f"step_{steps}_grasp_ranking.png")
 
-            if obs["sam_masks"] is None or len(obs["sam_masks"]) == 0:
-                fail_reason = "SAM3 returned no masks."
-                break
+                self.env.reset_robot()
+                obs = self.update()
 
-            grasps, grasp_rects = self.setup_sam_grasps(obs)
+                # SUNGSU: check success BEFORE acting (follow CLARO)
+                if steps > 0 and self._default_check_success(gt_target_id):
+                    status = "success"
+                    fail_reason = None
+                    print("✓✓ TARGET IN BASKET! Task completed.")
+                    break
+                
+                # Sungsu: use SAM3 instead of GT masks
+                if self.sam3_segmentator is None:
+                    raise RuntimeError("sam3_segmentator is not loaded. Assign it before running OWG-SAM.")
+                        
+                sam_results = self.sam3_segmentator.predict(obs["image"], half=False)
+                obs["masks"] = sam_results["sam_masks"]
 
-            # save a dict for all predicted grasps for policy grasp ranking
-            if self.grasp_rank_3d:
-                all_grasps = grasps
-            else:
-                all_grasps = grasp_rects
+                if obs["masks"] is None or len(obs["masks"]) == 0:
+                    fail_reason = "No valid masks."
+                    break
 
-            action = self.policy.predict(obs, target_name_prompt, all_grasps, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
-            steps += 1
+                grasps, grasp_rects = self.setup_sam_grasps(obs)
 
-            # Sungsu: convert action from sam_id to gt_id
-            action = self.convert_sam_action(
-                action=action,
-                obs=obs,
-                grasps=grasps,
-                grasp_rects=grasp_rects,
-            )
+                # save a dict for all predicted grasps for policy grasp ranking
+                if self.grasp_rank_3d:
+                    all_grasps = grasps
+                else:
+                    all_grasps = grasp_rects
 
-            # Only keep the top 'N' grasps
-            if 'grasps' in action and action['grasps'] is not None:
-                action['grasps'] = action['grasps'][:self.n_grasp_attempts]
+                action = self.policy.predict(obs, target_name_prompt, all_grasps, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
+                steps += 1
 
-            if action['action'] == 'fail':
-                fail_reason = action.get('reason', 'Unknown policy failure.')
-                break # TODO: change behavior
-            # convert marker IDs to state IDs
-            success, done = self.step(action)
+                if action['action'] == 'fail':
+                    fail_reason = action.get('reason', 'Unknown policy failure.')
+                    break
 
-            # Sungsu: change the termination logic / remove attempt logic
-            # CLARO-style success check AFTER acting.
-            if success and done:
+                self.env.set_recording_motion(True)
+                success, done = self.step(action, grasps=grasps)
+                self.env.set_recording_motion(False)
+
+                # Sungsu: change the termination logic / remove attempt logic
+                # CLARO-style success check AFTER acting.
                 # task finished
                 if self._default_check_success(gt_target_id):
                     status = "success"
                     fail_reason = None
                     break
 
-            elif not success:
-                print(f'Action failed at step {steps}. Retrying..')
-                continue
-            
+                if not success:
+                    print(f'Action failed at step {steps}. Retrying..')
+                    continue
+                
+                else:
+                    # plan step finished, move to next
+                    self.env.dummy_simulation_steps(30)
+                    continue
             else:
-                # plan step finished, move to next
-                self.env.dummy_simulation_steps(30)
-                continue
-        else:
-            fail_reason = f"Maximum action budget reached ({steps}/{max_actions}"
+                fail_reason = f"Maximum action budget reached ({steps}/{max_actions})"
         
+        finally:
+            self.env.camera.stop_recording()
+            # Re-encode video
+            _reencode_video(vid_path)
+
+            # Save .blend file
+            blend_path = f"{base_path}_scene.blend"
+            try:
+                renderer = getattr(self.env.camera, "_blender_renderer", None)
+                if renderer is not None:
+                    motion_log = self.env.get_motion_log()
+                    if motion_log:
+                        renderer.load_robot_into_scene(self.env.physicsClient)
+                        renderer.insert_keyframes(motion_log, fps=30)
+
+                    renderer.save_blend(blend_path)
+                    print(f"Saved .blend: {blend_path} ({len(motion_log) if motion_log else 0} keyframes)")
+                    self.env.clear_motion_log()
+            except Exception as e:
+                print(f"Warning: Could not save .blend: {e}")
+
         return {
             "seed": int(self.seed),
             "n_objects": int(self.n_objects),
@@ -1087,3 +980,23 @@ class RobotEnvUI:
             "steps": int(steps),
             "fail_reason": fail_reason,
         }
+        
+def _reencode_video(input_path: str, output_fps: int = 10):
+    """Re-encode video with ffmpeg for compatibility."""
+    import subprocess
+    if not os.path.exists(input_path):
+        return
+    tmp_path = input_path + ".tmp.mp4"
+    try:
+        subprocess.run([
+            "ffmpeg", "-y", "-i", input_path,
+            "-c:v", "libx264", "-preset", "fast",
+            "-crf", "23", "-r", str(output_fps),
+            "-pix_fmt", "yuv420p",
+            tmp_path,
+        ], capture_output=True, timeout=60)
+        if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+            os.replace(tmp_path, input_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)

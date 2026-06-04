@@ -94,10 +94,7 @@ def _safe_close_demo(demo_obj) -> None:
     try:
         demo_obj.close()
     except Exception:
-        try:
-            demo_obj.env.close()
-        except Exception:
-            pass
+        pass
 
 
 def check_target_in_basket(env, target_obj_id: int) -> bool:
