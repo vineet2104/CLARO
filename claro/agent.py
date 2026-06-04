@@ -167,12 +167,12 @@ class ClaroAgent:
     @property
     def termination_reason(self) -> Optional[str]:
         if self.is_budget_exhausted:
-            return "Manipulation budget exhausted without grasping target."
+            return "Grasp budget exhausted without grasping target."
         if self.perception_calls_without_action >= MAX_IDLE_PERCEPTIONS:
             return (f"Perception loop: {self.perception_calls_without_action} "
                     f"consecutive perception calls without manipulation.")
         if self.budget_rejections >= MAX_BUDGET_REJECTIONS:
-            return "Budget exhausted, VLM kept requesting actions."
+            return "Grasp budget exhausted, VLM kept requesting actions."
         return None
 
     def build_user_prompt(self, rgb: np.ndarray) -> str:
@@ -685,21 +685,6 @@ class ClaroAgent:
         """Handle push tool call."""
         reasoning = vlm_response.get("reasoning", "")
 
-        if self.actions_taken >= self.max_actions:
-            self.budget_rejections += 1
-            self.action_history.append({
-                "step_number": self.total_steps,
-                "tool": "push",
-                "reasoning": reasoning,
-                "success": False,
-                "note": "Budget exhausted.",
-            })
-            self.last_tool = "push"
-            done = self.budget_rejections >= MAX_BUDGET_REJECTIONS
-            return {"tool": "push", "success": False, "done": done,
-                    "reason": "Budget exhausted, VLM kept requesting actions." if done else None,
-                    "action_record": self.action_history[-1]}
-
         if not self.has_grounding:
             self.action_history.append({
                 "step_number": self.total_steps,
@@ -839,7 +824,6 @@ class ClaroAgent:
         )
         demo.env.set_recording_motion(False)
 
-        self.actions_taken += 1
         self.push_attempts += 1
         push_success = push_result["success"]
         if push_success:
@@ -870,9 +854,9 @@ class ClaroAgent:
 
         if self.verbose:
             if push_success:
-                print(f"  ✓ Pushed ({self.actions_taken}/{self.max_actions})")
+                print(f"  ✓ Pushed (grasps used: {self.actions_taken}/{self.max_actions})")
             else:
-                print(f"  ✗ Push failed ({self.actions_taken}/{self.max_actions})")
+                print(f"  ✗ Push failed (grasps used: {self.actions_taken}/{self.max_actions})")
 
         # Invalidate grounding after manipulation
         self._invalidate_grounding()
@@ -1062,11 +1046,11 @@ def run_claro_episode(
         if initial_seg is not None:
             _, _, initial_seg = demo.env.camera.get_cam_img_pybullet()
 
-        max_total_steps = max_actions * 3 + 5
+        max_total_steps = max_actions * 5 + 10  # generous: pushes are free now
 
         while agent.total_steps < max_total_steps:
-            # Check success BEFORE acting
-            if agent.actions_taken > 0:
+            # Check success BEFORE acting (after any grasp or push)
+            if agent.actions_taken > 0 or agent.push_attempts > 0:
                 if check_success_fn:
                     task_success = check_success_fn(demo.env, target_obj_id)
                 else:

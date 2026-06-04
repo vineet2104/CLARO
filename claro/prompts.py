@@ -90,19 +90,18 @@ def format_step_info(step: int, remaining_budget: int, max_actions: int,
     """Format the step info block."""
     return (
         f"== STEP INFO ==\n"
-        f"Step {step} | Budget: {remaining_budget} of "
-        f"{max_actions} manipulation actions left (perception is free) "
+        f"Step {step} | Grasp budget: {remaining_budget} of "
+        f"{max_actions} grasp_and_remove calls left "
+        f"(pushes and perception are free) "
         f"| Last tool: {last_tool or '(none)'}"
     )
 
 
 def format_budget_warning() -> str:
-    """Warning when budget is exhausted."""
+    """Warning when grasp budget is exhausted."""
     return (
-        "⚠️  BUDGET EXHAUSTED — grasp_and_remove and push are "
-        "no longer available. You may only call perceive_scene "
-        "or perceive_find_object (but these won't help without "
-        "manipulation budget). The task has failed."
+        "⚠️  GRASP BUDGET EXHAUSTED — all 10 grasp_and_remove calls "
+        "have been used. No more grasps are available. The task has failed."
     )
 
 

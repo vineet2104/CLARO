@@ -35,9 +35,13 @@ The conversation that follows is your interaction history with the simulator: yo
    - `distance_cm` (optional) is the sweep distance in centimetres, between 3 and 20. Default is 10.
    - Use push to clear obstructors that are on top of or next to the target.
    - Pushing has a higher success rate than grasping. Use it to declutter efficiently.
-   - Counts against the manipulation budget.
+   - Pushes are FREE — they do NOT count against the grasp budget.
 
-Perception is FREE (no budget cost). Only grasp_and_remove and push consume the manipulation budget.
+== BUDGET ==
+- Perception (perceive_scene, perceive_find_object) is FREE — no cost.
+- Push is FREE — no cost. Use pushes liberally to declutter.
+- Only grasp_and_remove calls consume the budget. You have a maximum of 10 grasp attempts per episode.
+- Plan wisely: you need sufficient grasp attempts remaining once the target is finally exposed. Do not waste all grasps on obstructors if pushes would work.
 
 == STRATEGY ==
 
@@ -45,9 +49,11 @@ Perception is FREE (no budget cost). Only grasp_and_remove and push consume the 
 2. **Locate the target** — if the target is visible in the scene graph, use perceive_find_object to get its marker ID, then grasp it directly.
 3. **If target is occluded** — identify which objects are on top of or blocking the target, then:
    - Use perceive_find_object on the obstructor → push or grasp_and_remove it.
+   - **grasp_and_remove is an effective obstacle-removal strategy**: picking up and discarding an obstructor into the basket fully clears it from the scene. This is often faster than multiple pushes when the obstructor is directly on top of the target.
+   - Pushes are free and reliable for lateral clearing, but cannot lift an object off the target.
    - After clearing, perceive_scene again to check if the target is now visible.
 4. **Grasp the target** — once the target is exposed, use perceive_find_object on it → grasp_and_remove.
-5. **Be efficient** — you have a limited manipulation budget. Plan your moves carefully.
+5. **Budget management** — you have 10 grasp attempts total. Use grasp_and_remove for obstacle removal when it is clearly the best option (object directly on top, easy to grasp), but reserve enough grasps for the target itself (you may need 2-3 attempts on a difficult target). Pushes are unlimited — prefer them for lateral decluttering.
 
 == OUTPUT FORMAT — STRICT JSON ONLY ==
 

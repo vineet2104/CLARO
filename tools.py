@@ -2016,7 +2016,7 @@ _GRIPPER_DEPTH      = 0.195     # Robotiq 2F-140 base → fingertip (m)
 _TABLE_Z            = 0.785     # table surface z in robot frame (m)
 _MAX_APPROACH_DEG   = 60.0      # max angle from vertical for 6-DOF (°)
 _MAX_CONTACT_DIST   = 0.08      # max contact-to-centroid distance (m)
-_MIN_GRASP_CONF     = 0.80      # skip grasps below this confidence
+_MIN_GRASP_CONF     = 0.65      # skip grasps below this confidence
 _MASK_BORDER_FRAC   = 0.10      # dilate mask by 10% of bbox diagonal
 
 _N_4DOF_ATTEMPTS    = 0         # disabled (§12: 4-DOF second attempt never works)
