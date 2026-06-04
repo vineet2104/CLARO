@@ -31,6 +31,8 @@ owg_robot/assets/urdf/g1_humanoid/
 third_party/sam3/
 third_party/grconvnet/
 checkpoints/
+blender-5.1.0-linux-x64/
+blender-5.1.0-linux-x64.tar.xz
 
 # ─── Build artifacts ──────────────────────────────────────────────
 _torch_ext_cache/

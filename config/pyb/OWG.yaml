@@ -1,6 +1,6 @@
 prompt_root_dir: './prompts'
-image_size_h: 448
-image_size_w: 448
+image_size_h: 1024
+image_size_w: 1024
 image_crop: null
 
 grounding:
@@ -40,7 +40,7 @@ grounding:
       polygon_thickness: 2
 
   request:
-    model_name: 'gpt-4o'
+    model_name: 'gpt-5.4'
     detail: 'auto'
     temperature: 0.00000001
     n: 1
@@ -86,7 +86,7 @@ planning:
       polygon_thickness: 1
 
   request:
-    model_name: 'gpt-4o'
+    model_name: 'gpt-5.4'
     detail: 'auto'
     temperature: 0.0
     n: 1
@@ -134,7 +134,7 @@ grasping:
       polygon_thickness: 2
 
   request:
-    model_name: 'gpt-4o'
+    model_name: 'gpt-5.4'
     detail: 'auto'
     temperature: 0.0
     n: 1

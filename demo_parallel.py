@@ -75,7 +75,7 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
         # Parallel-specific
         "--output_dir", worker_dir,
         "--worker_id", str(worker_id),
-        "--blender_port", str(9876 + worker_id),
+        "--blender_port", str(12000 + worker_id),
         "--episodes", ",".join(str(e) for e in episodes),
         "--max_eps_per_subprocess", str(args.max_eps_per_subprocess),
     ])
@@ -264,7 +264,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="CLARO parallel orchestrator")
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro"],
+                   choices=["claro", "owg"],
                    help="Method to run across workers.")
     p.add_argument("--n_workers", type=int, default=4)
     p.add_argument("--n_gpus", type=int, default=1)
@@ -310,7 +310,7 @@ def main():
     if args.output_dir:
         save_dir = args.output_dir
     else:
-        save_dir = f"rollouts/claro_{timestamp}"
+        save_dir = f"rollouts/{args.method}_{timestamp}"
     os.makedirs(save_dir, exist_ok=True)
 
     print(f"\n{'='*60}")

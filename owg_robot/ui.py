@@ -82,6 +82,9 @@ class RobotEnvUI:
                              self.cfg.camera.zfar, self.img_size,
                              self.cfg.camera.fov)
         self.n_grasp_attempts = self.cfg.n_grasp_attempts
+        # Sungsu: determine grasp generation count if available
+        self.n_grasp_generation = getattr(self.cfg, 'n_grasp_generation', None)
+
         self.env = Environment(self.camera,
                                vis=self.cfg.policy.vis,
                                asset_root='./owg_robot/assets',
@@ -123,6 +126,7 @@ class RobotEnvUI:
         else:
             self.grasp_generator = None
         self.graspgen_sampler = None  # assigned by demo.py after loading
+        self.sam3_segmentator = None  # assigned by demo.py after loading
         print("[RobotEnvUI] Init complete.", flush=True)
 
         self.n_action_attempts = self.cfg.n_action_attempts
@@ -299,79 +303,246 @@ class RobotEnvUI:
         self.env.dummy_simulation_steps(10)
         return obs
 
+    # Sungsu: use for sam masks
+    def setup_sam_grasps(self, obs: Dict[str, Any]):
+        """
+        Generate GR-ConvNet grasps for each SAM mask.
+
+        Assumes:
+            obs["sam_masks"] exists and has shape (N, H, W).
+
+        Returns:
+            grasps:      marker_id -> grasps
+            grasp_rects: marker_id -> grasp_rects
+        """
+        if "sam_masks" not in obs:
+            raise KeyError("obs['sam_masks'] is missing. Generate SAM masks before setup_sam_grasps().")
+
+        sam_masks = np.asarray(obs["sam_masks"], dtype=bool)
+
+        grasps = {}
+        grasp_rects = {}
+
+        for i, sam_mask in enumerate(sam_masks):
+            marker_id = i + 1
+
+            g, gr = self.compute_grasps_from_mask(
+                sam_mask=sam_mask,
+                obs=obs,
+                obj_id=None,
+            )
+
+            if g is None or gr is None or len(gr) == 0:
+                # print(f"[SAM grasp] marker {marker_id}: no grasps")
+                continue
+
+            grasps[marker_id] = g
+            grasp_rects[marker_id] = gr
+
+            # print(f"[SAM grasp] marker {marker_id}: {len(gr)} grasps")
+
+        return grasps, grasp_rects
+
+    # Sungsu: compute grasps from SAM3 segmentation mask
     def compute_grasps_from_mask(
         self,
-        obj_id: int,
         sam_mask: np.ndarray,
+        obs: Optional[Dict[str, Any]] = None,
+        obj_id: Optional[int] = None,
     ):
-        """Compute grasps for a single object using a SAM3 segmentation mask.
+        """
+        Generate GR-ConvNet grasps from a SAM mask.
 
-        This is called on-demand when the VLM requests ``grasp_and_remove``.
-        The SAM3 mask (from the VLM perception step) is used instead of the
-        ground-truth PyBullet segmentation mask, so the grasp pipeline only
-        uses information the agent actually has access to.
+        If obj_id is None:
+            return grasps and grasp_rects only.
+            This is used before OWG policy.predict(), keyed by SAM marker ID.
 
-        The computed grasps are stored via ``env.set_obj_grasps()`` so that
-        the existing ``put_obj_in_tray`` / ``pick_obj_by_id`` methods work
-        unchanged.
-
-        Requires GR-ConvNet (``load_grasp_generator``).
+        If obj_id is provided:
+            also store grasps into env.set_obj_grasps(obj_id, ...).
+            This is used right before physical execution.
 
         Args:
-            obj_id:   PyBullet body ID of the target object.
-            sam_mask: (H, W) boolean mask from SAM3 at the camera resolution.
+            sam_mask: (H, W) boolean SAM mask at camera/image resolution.
+            obs: Optional observation dict. Prefer passing the current obs so RGB
+                comes from obs["image"] and depth comes from obs["depth"].
+            obj_id: Optional PyBullet object ID to store grasps for execution.
+
+        Returns:
+            grasps: 3D grasp list used by Environment.pick_obj_by_id().
+            grasp_rects: 2D Grasp2D list used by OWG grasp ranker.
         """
         if self.grasp_generator is None:
             print("[compute_grasps_from_mask] GR-ConvNet not loaded; skipping.")
-            return None
-        # Get fresh PyBullet observation (depth + pointcloud)
-        rgb_pb, depth, _ = self.env.camera.get_cam_img_pybullet()
-        pointcloud_cam = self.env.camera.get_pointcloud()
+            return None, None
+
+        if obs is not None:
+            rgb = obs["image"]
+            depth = obs["depth"]
+        else:
+            # Fallback
+            rgb, depth, _ = self.env.camera.get_cam_img()
+
         img_size = self.grasp_generator.IMG_WIDTH
 
         # Work on copies so we don't modify originals
-        rgb = rgb_pb.copy()
+        rgb = rgb.copy()
         depth = depth.copy()
-        mask = sam_mask.copy()
+        mask = np.asarray(sam_mask).astype(bool).copy()
 
         if img_size != self.env.camera.width:
             rgb = cv2.resize(rgb, (img_size, img_size))
             depth = cv2.resize(depth, (img_size, img_size))
-            pointcloud_cam = cv2.resize(
-                pointcloud_cam, (img_size, img_size),
-                interpolation=cv2.INTER_LINEAR,
-            )
-            mask = np.array(
-                Image.fromarray(mask).resize(
-                    (img_size, img_size), Image.LANCZOS
-                )
-            )
+            mask = cv2.resize(
+                mask.astype(np.uint8),
+                (img_size, img_size),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
 
-        grasps, grasp_rects = self.grasp_generator.predict_grasp_from_mask_3d(
-            rgb, depth, mask, pointcloud_cam,
-            n_grasps=self.n_grasp_attempts, show_output=False,
+        grasps, grasp_rects = self.grasp_generator.predict_grasp_from_mask(
+            rgb, depth, mask,
+            n_grasps=self.n_grasp_generation, show_output=False,
         )
 
         if img_size != self.env.camera.width:
             for j, gr in enumerate(grasp_rects):
-                grasp_rects[j][0] = int(gr[0] / img_size *
-                                        self.env.camera.width)
-                grasp_rects[j][1] = int(gr[1] / img_size *
-                                        self.env.camera.width)
-                grasp_rects[j][4] = int(gr[4] / img_size *
-                                        self.env.camera.width)
-                grasp_rects[j][3] = int(gr[3] / img_size *
-                                        self.env.camera.width)
+                grasp_rects[j][0] = int(gr[0] / img_size * self.env.camera.width)
+                grasp_rects[j][1] = int(gr[1] / img_size * self.env.camera.width)
+                grasp_rects[j][4] = int(gr[4] / img_size * self.env.camera.width)
+                grasp_rects[j][3] = int(gr[3] / img_size * self.env.camera.width)
 
         grasp_rects = [
             Grasp2D.from_vector(
                 x=g[1], y=g[0], w=g[4], h=g[3], theta=g[2],
                 W=self.env.camera.width, H=self.env.camera.width,
                 normalized=False, line_offset=5,
-            ) for g in grasp_rects
+            )
+            for g in grasp_rects
         ]
-        self.env.set_obj_grasps(obj_id, grasps, grasp_rects)
-        return grasps
+
+        if obj_id is not None:
+            self.env.set_obj_grasps(obj_id, grasps, grasp_rects)
+
+        return grasps, grasp_rects
+    
+    # Sungsu: SAM3's marker_id --> pybullet's obj_id
+    def match_mask_to_obj_id(self, det_mask, seg):
+        det_mask = np.asarray(det_mask).astype(bool)
+        seg = np.asarray(seg)
+
+        if det_mask.shape[:2] != seg.shape[:2]:
+            det_mask = cv2.resize(
+                det_mask.astype(np.uint8),
+                (seg.shape[1], seg.shape[0]),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
+
+        actual_obj_id = None
+        actual_obj_name = None
+        best_overlap = 0
+
+        for oid, oname in zip(self.env.obj_ids, self.env.obj_names):
+            env_mask = (seg == oid)
+            overlap = int(np.logical_and(det_mask, env_mask).sum())
+
+            if overlap > best_overlap:
+                best_overlap = overlap
+                actual_obj_id = oid
+                actual_obj_name = oname
+
+        return actual_obj_id, actual_obj_name, best_overlap
+
+    # Sungsu: convert action with marker_id into action with obj_id 
+    def convert_sam_action(
+        self,
+        action: Dict[str, Any],
+        obs: Dict[str, Any],
+        grasps: Dict[int, Any],
+        grasp_rects: Dict[int, Any],
+    ):
+        """
+        Convert OWG action from SAM marker IDs to PyBullet object IDs.
+
+        Before:
+            action["input"]     = marker_id
+            action["target_id"] = target_marker_id
+
+        After:
+            action["input"]     = actual_obj_id
+            action["target_id"] = actual_target_id
+        """
+        if action.get("action") == "fail":
+            return action
+
+        sam_masks = np.asarray(obs["sam_masks"], dtype=bool)
+
+        marker_id = int(action["input"])
+        target_marker_id = int(action["target_id"])
+
+        if marker_id < 1 or marker_id > len(sam_masks):
+            return {
+                "action": "fail",
+                "reason": f"Marker ID {marker_id} is out of range. num_masks={len(sam_masks)}",
+            }
+
+        if target_marker_id < 1 or target_marker_id > len(sam_masks):
+            return {
+                "action": "fail",
+                "reason": f"Target marker ID {target_marker_id} is out of range. num_masks={len(sam_masks)}",
+            }
+
+        # Need generated grasps only for the object we will manipulate.
+        if marker_id not in grasps or marker_id not in grasp_rects:
+            return {
+                "action": "fail",
+                "reason": f"Marker ID {marker_id} has no generated grasps.",
+            }
+
+        det_mask = sam_masks[marker_id - 1]
+        target_det_mask = sam_masks[target_marker_id - 1]
+
+        actual_obj_id, actual_obj_name, best_overlap = self.match_mask_to_obj_id(
+            det_mask,
+            obs["seg"],
+        )
+
+        actual_target_id, actual_target_name, target_overlap = self.match_mask_to_obj_id(
+            target_det_mask,
+            obs["seg"],
+        )
+
+        if actual_obj_id is None or actual_target_id is None:
+            return {
+                "action": "fail",
+                "reason": (
+                    f"Could not map marker IDs to PyBullet IDs. "
+                    f"marker_id={marker_id}, overlap={best_overlap}; "
+                    f"target_marker_id={target_marker_id}, overlap={target_overlap}"
+                ),
+            }
+
+        # Store selected grasps under the actual PyBullet object ID for execution.
+        self.env.set_obj_grasps(
+            actual_obj_id,
+            grasps[marker_id],
+            grasp_rects[marker_id],
+        )
+
+        # Keep marker IDs for debugging.
+        action["marker_id"] = marker_id
+        action["target_marker_id"] = target_marker_id
+
+        # Convert to execution IDs.
+        action["input"] = actual_obj_id
+        action["target_id"] = actual_target_id
+
+        print(
+            f"[marker->actual] marker {marker_id} -> {actual_obj_id} "
+            f"({actual_obj_name}), overlap={best_overlap}; "
+            f"target marker {target_marker_id} -> {actual_target_id} "
+            f"({actual_target_name}), overlap={target_overlap}"
+        )
+
+        return action
 
     # ── GraspGen constants (see GraspGen_TUNING.MD) ──────────────────────
     _GRIPPER_DEPTH    = 0.195   # Robotiq 2F-140 base → contact along +Z
@@ -478,6 +649,7 @@ class RobotEnvUI:
               + (f", top conf={results[0]['conf']:.3f}" if results else ""))
         return results
 
+    # Sungsu: use for gt masks
     def setup_grasps(self,
                      obs: Dict[str, Any],
                      visualise_grasps: bool = False):
@@ -514,9 +686,10 @@ class RobotEnvUI:
                 mask = np.array(
                     Image.fromarray(mask).resize((img_size, img_size),
                                                  Image.LANCZOS))
-            grasps, grasp_rects = self.grasp_generator.predict_grasp_from_mask_3d(
-                rgb, depth, mask, pointcloud_cam,
-                n_grasps=self.n_grasp_attempts, show_output=False)
+            # SUNGSU: use GR-Convnet
+            grasps, grasp_rects = self.grasp_generator.predict_grasp_from_mask(
+                rgb, depth, mask,
+                n_grasps=self.n_grasp_generation, show_output=False)
             if img_size != self.env.camera.width:
                 # normalize to original size
                 for j, gr in enumerate(grasp_rects):
@@ -562,14 +735,11 @@ class RobotEnvUI:
 
         Args:
           action: Predicted action by OWG 
-            - `action`: Either `remove` to place blocking object in free space, or `pick` to put target in tray.
+            - `action`: `pick` to put target in tray.
             - `input`: The object ID of object to manipulate.
         '''
         #for attempt in range(self.cfg.n_action_attempts):
-        if action['action'] == 'remove':
-            success_grasp, success_target = self.env.put_obj_in_free_space(
-                action['input'], grasp_indices=action['grasps'])
-        elif action['action'] == 'pick':
+        if action['action'] == 'remove' or action['action'] == 'pick':
             success_grasp, success_target = self.env.put_obj_in_tray(
                 action['input'], grasp_indices=action['grasps'])
         for _ in range(30):
@@ -780,6 +950,18 @@ class RobotEnvUI:
         # Sort: largest reveal first (strongest spatial relationship)
         pairs.sort(key=lambda p: -p["reveal_area"])
         return pairs
+    
+    def _default_check_success(self, target_obj_id: int) -> bool:
+        """Check if target object is in the basket/tray."""
+        try:
+            pos, _ = p.getBasePositionAndOrientation(target_obj_id)
+        except Exception:
+            return False
+        target_zone = getattr(self.env, "TARGET_ZONE_POS", [0.7, 0.0, 0.785])
+        dx = abs(pos[0] - target_zone[0])
+        dy = abs(pos[1] - target_zone[1])
+        dz = pos[2] - target_zone[2]
+        return dx < 0.15 and dy < 0.15 and dz > -0.05 and dz < 0.25
 
     def run(self, target_name: str, base_path: str):    
         # error handler
@@ -815,7 +997,6 @@ class RobotEnvUI:
 
         # actual query
         # call OWG Policy to predict next action
-        attempt = 0
         status = "fail"
         fail_reason = None
         steps = 0
@@ -827,47 +1008,68 @@ class RobotEnvUI:
             self.env.reset_robot()
             obs = self.update()
 
+            # SUNGSU: check success BEFORE acting (follow CLARO)
+            if steps > 0 and self._default_check_success(gt_target_id):
+                status = "success"
+                fail_reason = None
+                print("✓✓ TARGET IN BASKET! Task completed.")
+                break
+            
+            # Sungsu: use SAM3 instead of GT masks
+            if self.sam3_segmentator is None:
+                raise RuntimeError("sam3_segmentator is not loaded. Assign it before running OWG-SAM.")
+                       
+            sam_results = self.sam3_segmentator.predict(obs["image"], half=False)
+            obs["sam_masks"] = sam_results["sam_masks"]
+
+            if obs["sam_masks"] is None or len(obs["sam_masks"]) == 0:
+                fail_reason = "SAM3 returned no masks."
+                break
+
+            grasps, grasp_rects = self.setup_sam_grasps(obs)
+
             # save a dict for all predicted grasps for policy grasp ranking
             if self.grasp_rank_3d:
-                all_grasps = {
-                    k: self.env.get_obj_grasps(k)
-                    for k in self.env.obj_ids
-                }
+                all_grasps = grasps
             else:
-                all_grasps = {
-                    k: self.env.get_obj_grasp_rects(k)
-                    for k in self.env.obj_ids
-                }
+                all_grasps = grasp_rects
 
             action = self.policy.predict(obs, target_name_prompt, all_grasps, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
             steps += 1
 
+            # Sungsu: convert action from sam_id to gt_id
+            action = self.convert_sam_action(
+                action=action,
+                obs=obs,
+                grasps=grasps,
+                grasp_rects=grasp_rects,
+            )
+
+            # Only keep the top 'N' grasps
+            if 'grasps' in action and action['grasps'] is not None:
+                action['grasps'] = action['grasps'][:self.n_grasp_attempts]
+
             if action['action'] == 'fail':
                 fail_reason = action.get('reason', 'Unknown policy failure.')
-                break
+                break # TODO: change behavior
             # convert marker IDs to state IDs
             success, done = self.step(action)
+
+            # Sungsu: change the termination logic / remove attempt logic
+            # CLARO-style success check AFTER acting.
             if success and done:
                 # task finished
-                # only count as success if it truly picked the requested target_name
-                if action['input'] == gt_target_id:
+                if self._default_check_success(gt_target_id):
                     status = "success"
                     fail_reason = None
-                else:
-                    status = "fail"
-                    fail_reason = f"Terminate with incorrect object {action['input']}."
-                break
-            elif not success:
-                attempt += 1
-                if attempt == self.cfg.n_action_attempts:
-                    print(f'Action failed. No more atempts.')
-                    fail_reason = f"Maximum action attempts exceeded (attempts={attempt}, limit={self.cfg.n_action_attempts})."
                     break
-                print(f'Action failed. {attempt} attempt. Retrying..')
+
+            elif not success:
+                print(f'Action failed at step {steps}. Retrying..')
                 continue
+            
             else:
                 # plan step finished, move to next
-                attempt = 0
                 self.env.dummy_simulation_steps(30)
                 continue
         
