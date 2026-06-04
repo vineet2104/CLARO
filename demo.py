@@ -143,7 +143,7 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
 def run_episode_owg(demo, target_name, target_obj_id, base_path,
                     args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using OWG baseline."""
-    record = demo.run(target_name=target_name, base_path=base_path)
+    record = demo.run_owg_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
 
     # Normalize output fields to match demo_new.py summary format.
     return {

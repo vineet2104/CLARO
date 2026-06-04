@@ -21,6 +21,9 @@ import os
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "third_party", "graspgen"))
 
+# Constants
+MAX_ACTIONS_PER_SCENE = 10
+
 # GUI stuff
 # Function to create a text input dialog using Tkinter
 def ask_for_user_input():
@@ -963,7 +966,7 @@ class RobotEnvUI:
         dz = pos[2] - target_zone[2]
         return dx < 0.15 and dy < 0.15 and dz > -0.05 and dz < 0.25
 
-    def run(self, target_name: str, base_path: str):    
+    def run_owg_episode(self, target_name: str, base_path: str, max_actions: int = MAX_ACTIONS_PER_SCENE):  
         # error handler
         if not isinstance(base_path, str) or len(base_path.strip()) == 0:
             raise ValueError("base_path must be a non-empty string")
@@ -1000,8 +1003,8 @@ class RobotEnvUI:
         status = "fail"
         fail_reason = None
         steps = 0
-
-        while True:
+    
+        while steps < max_actions:
             grounding_path = os.path.join(viz_dir, f"step_{steps}_grounding.png")
             grasp_path     = os.path.join(viz_dir, f"step_{steps}_grasp_ranking.png")
 
@@ -1072,6 +1075,8 @@ class RobotEnvUI:
                 # plan step finished, move to next
                 self.env.dummy_simulation_steps(30)
                 continue
+        else:
+            fail_reason = f"Maximum action budget reached ({steps}/{max_actions}"
         
         return {
             "seed": int(self.seed),
