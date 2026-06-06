@@ -303,7 +303,7 @@ Render `.blend` animation files to MP4:
 ```bash
 python scripts/render_blend_to_mp4.py path/to/scene.blend \
     --camera thirdperson \
-    --blender /opt/blender/blender
+    --blender /data/sungsu/open-vocab-grasping/CLARO-Robot/blender-5.1.0-linux-x64/blender
 ```
 
 Cameras: `thirdperson` (default), `topdown`, `side`.

@@ -10,7 +10,7 @@ grounding:
   include_raw_image: True
 
   use_subplot_prompt: False
-  subplot_size: 224
+  subplot_size: 512
   
   do_refine_marks: False
   refine_marks:
@@ -25,19 +25,19 @@ grounding:
   visualizer:
     label:
       text_include: True
-      text_scale: 0.5
-      text_thickness: 2
-      text_padding: 2
+      text_scale: 1.14
+      text_thickness: 5
+      text_padding: 5
       text_position: 'TOP_CENTER'
     box:
       box_include: False
-      box_thickness: 2
+      box_thickness: 5
     mask:
       mask_include: True
       mask_opacity: 0.25
     polygon:
       polygon_include: True
-      polygon_thickness: 2
+      polygon_thickness: 5
 
   request:
     model_name: 'gpt-5.4'
@@ -56,7 +56,7 @@ planning:
   include_raw_image: False
 
   use_subplot_prompt: False
-  subplot_size: 448
+  subplot_size: 1024
 
   do_refine_marks: False
   refine_marks:
@@ -71,19 +71,19 @@ planning:
   visualizer:
     label:
       text_include: True
-      text_scale: 0.5
-      text_thickness: 2
-      text_padding: 2
+      text_scale: 1.14
+      text_thickness: 5
+      text_padding: 5
       text_position: 'CENTER_OF_MASS'
     box:
       box_include: False
-      box_thickness: 2
+      box_thickness: 5
     mask:
       mask_include: True
       mask_opacity: 0.25
     polygon:
       polygon_include: True
-      polygon_thickness: 1
+      polygon_thickness: 2
 
   request:
     model_name: 'gpt-5.4'
@@ -94,7 +94,7 @@ planning:
 
 
 grasping:
-  crop_square_size: 196
+  crop_square_size: 448
 
   prompt_name: 'pyb/grasp_ranking_2d.txt'
   prompt_template: "Rank the grasp poses."
@@ -102,28 +102,28 @@ grasping:
   use_3d_prompt: False
   gripper_mesh_path: 'owg_robot/assets/robotiq_2f_140/robotiq_arg2f_140.obj'
   use_subplot_prompt: True
-  subplot_size: 224
+  subplot_size: 512
 
   do_inctx: False
   inctx_prompt_name: 'pyb/inctx_grasp_ranking.pt'
 
   visualizer:
     as_line: True
-    line_thickness: 8
+    line_thickness: 18
     grasp_colors: 'red,green'
     with_gray: False
     label:
       label_include: False
       text_color: 'white'
       text_rect_color: 'black'
-      text_padding: 2
-      text_thickness: 1
-      text_scale: 0.7
+      text_padding: 5
+      text_thickness: 2
+      text_scale: 1.6
       text_position: 'CENTER'
     box:
       box_include: False
       box_color: 'red'
-      box_thickness: 2
+      box_thickness: 5
     mask:
       mask_include: False
       mask_color: 'red'
@@ -131,7 +131,7 @@ grasping:
     polygon:
       polygon_include: True
       polygon_color: 'red'
-      polygon_thickness: 2
+      polygon_thickness: 5
 
   request:
     model_name: 'gpt-5.4'
