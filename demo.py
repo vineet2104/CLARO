@@ -25,6 +25,16 @@ import os
 import logging
 logging.disable(logging.WARNING)
 
+# Load .env file (API keys) into environment
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(_env_path):
+    with open(_env_path) as _ef:
+        for _line in _ef:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _key, _val = _line.split("=", 1)
+                os.environ.setdefault(_key.strip(), _val.strip())
+
 # Add the grconvnet and langsam folder to the system path so internal imports work
 base_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(base_dir)
