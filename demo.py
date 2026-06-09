@@ -49,10 +49,18 @@ from owg.utils.config import load_config
 
 
 # ---------------------------------------------------------------------------
-# Constants
+# Constants & Benchmark Config
 # ---------------------------------------------------------------------------
 
-MAX_ACTIONS_PER_SCENE = 10
+import yaml
+
+def _load_benchmark_config(path="./config/benchmark.yaml"):
+    """Load the unified benchmark config shared by all methods."""
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+BENCHMARK_CFG = _load_benchmark_config()
+MAX_ACTIONS_PER_SCENE = BENCHMARK_CFG["max_actions"]
 VIDEO_OUTPUT_FPS = 10
 DEFAULT_MODEL = "gcp/google/gemini-3.1-pro-preview"
 
@@ -286,7 +294,8 @@ def parse_args():
     # GraspGen config
     p.add_argument("--graspgen_config", type=str,
                    default="checkpoints/graspgen/graspgen_robotiq_2f_140.yml")
-    p.add_argument("--num_pc_points", type=int, default=4000)
+    p.add_argument("--num_pc_points", type=int,
+                   default=BENCHMARK_CFG.get("claro", {}).get("num_pc_points", 4000))
 
     # Output config
     p.add_argument("--output_dir", type=str, default=None)
@@ -306,6 +315,22 @@ def main():
     args = parse_args()
 
     cfg = load_config("./config/pyb/env.yaml")
+
+    # Override env.yaml with benchmark.yaml shared settings
+    cfg.n_grasp_attempts = BENCHMARK_CFG["n_grasp_attempts"]
+    cfg.n_action_attempts = BENCHMARK_CFG["n_action_attempts"]
+    cfg.finger_length = BENCHMARK_CFG["finger_length"]
+    cfg.camera.img_size = BENCHMARK_CFG["camera"]["img_size"]
+    cfg.camera.fov = BENCHMARK_CFG["camera"]["fov"]
+
+    # Apply method-specific benchmark settings
+    if args.method == "owg" and "owg" in BENCHMARK_CFG:
+        owg_cfg = BENCHMARK_CFG["owg"]
+        cfg.n_grasp_generation = owg_cfg.get("n_grasp_generation", 4)
+        cfg.policy.vis = owg_cfg.get("vis", True)
+        cfg.policy.use_grasp_ranker = owg_cfg.get("use_grasp_ranker", True)
+        cfg.policy.config_path = owg_cfg.get("policy_config", "./config/pyb/OWG.yaml")
+
     if args.seed is not None:
         base_seed = int(args.seed)
     else:

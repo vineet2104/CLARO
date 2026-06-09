@@ -1,0 +1,111 @@
+# =============================================================================
+# benchmark.yaml — Unified benchmark configuration for CLARO and OWG
+# =============================================================================
+#
+# This file is the SINGLE SOURCE OF TRUTH for all fairness-critical settings.
+# Both methods load from here to ensure consistent experimental conditions.
+#
+# Usage:
+#   python demo_parallel.py --method claro --clutter_level low --lighting_mode easy
+#   python demo_parallel.py --method owg   --clutter_level low --lighting_mode easy
+#
+# Both commands read this config. Method-specific sections are only loaded
+# by the respective method.
+# =============================================================================
+
+
+# =============================================================================
+# SHARED SETTINGS — These MUST be identical across methods for fair comparison
+# =============================================================================
+
+# --- Evaluation Budget ---
+# Maximum number of manipulation actions (grasp/push) per episode.
+# Perception calls (scene scanning, object finding) do NOT count.
+max_actions: 10
+
+# Number of physical grasp retries per manipulation action.
+# Each retry uses a different grasp candidate from the generator.
+# CLARO: tries up to this many 6-DOF grasps (with SAM re-perception between).
+# OWG:   tries up to this many GR-ConvNet grasps sequentially.
+n_grasp_attempts: 2
+
+# Maximum consecutive failed actions before terminating the episode.
+n_action_attempts: 3
+
+# --- Robot Hardware ---
+# Gripper finger length in meters (Robotiq 2F-140).
+finger_length: 0.06
+
+# --- Camera (Perception) ---
+# Both methods see the EXACT same RGB-D observations from this camera.
+camera:
+  # Camera position in world frame (meters)
+  center_x: 0.05
+  center_y: -0.52
+  center_z: 1.9
+  # Camera look-at target (center of workspace)
+  target_x: 0.05
+  target_y: -0.52
+  target_z: 0.785
+  # Depth clipping planes (meters)
+  znear: 0.2
+  zfar: 2.0
+  # Image resolution (square, pixels)
+  img_size: 1024
+  # Vertical field of view (degrees)
+  fov: 40
+
+
+# =============================================================================
+# CLARO-SPECIFIC SETTINGS — Only loaded when --method claro
+# =============================================================================
+
+claro:
+  # Minimum GraspGen confidence to attempt execution.
+  # Grasps below this are skipped (re-perception triggered instead).
+  # Set to 0.65 based on analysis showing confidence does NOT predict success.
+  min_grasp_conf: 0.65
+
+  # Number of 6-DOF grasp attempts per grasp_and_remove call.
+  # Between attempts, SAM re-perceives the object (mask may improve).
+  n_6dof_attempts: 2
+
+  # Number of 4-DOF (top-down) fallback attempts. Currently disabled.
+  # Set > 0 to enable planar grasp fallback for flat objects.
+  n_4dof_attempts: 0
+
+  # Maximum approach angle from vertical (degrees).
+  # Grasps steeper than this are filtered out.
+  max_approach_deg: 60.0
+
+  # SAM mask dilation as fraction of bounding box diagonal.
+  # Larger = more generous mask, catches edges but may include background.
+  mask_border_frac: 0.10
+
+  # Number of points to subsample from the point cloud for GraspGen.
+  # Higher = more accurate but slower. 0 = no subsampling.
+  num_pc_points: 4000
+
+  # Whether pushes count toward the max_actions budget.
+  # false = only grasp actions consume budget (pushes are free).
+  pushes_count_as_actions: false
+
+
+# =============================================================================
+# OWG-SPECIFIC SETTINGS — Only loaded when --method owg
+# =============================================================================
+
+owg:
+  # Number of grasp candidates GR-ConvNet generates per SAM mask.
+  # These are then ranked by the VLM grasp ranker.
+  n_grasp_generation: 4
+
+  # Path to OWG's VLM prompt configuration (grounding, planning, ranking).
+  policy_config: './config/pyb/OWG.yaml'
+
+  # Whether to use the VLM-based grasp ranker (reorders grasp candidates).
+  # If false, grasps are used in GR-ConvNet's default confidence order.
+  use_grasp_ranker: true
+
+  # Whether to visualize grounding/grasp overlays (saved to episode dir).
+  vis: true

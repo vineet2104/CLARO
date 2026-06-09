@@ -113,7 +113,7 @@ PointNet2 compiles CUDA kernels for ball query / grouping / sampling. Requires `
 Blender >= 4.4 is required. It is already installed system-wide at `/opt/blender/blender`. Set the environment variable before running experiments:
 
 ```bash
-export BLENDER=/data/sungsu/open-vocab-grasping/CLARO-Robot/blender-5.1.0-linux-x64/blender
+export BLENDER=/opt/blender/blender
 export DISPLAY=:100   # Xvfb virtual display (already running on the cluster)
 ```
 
@@ -188,7 +188,7 @@ python demo_parallel.py \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--method` | `claro`/`org` | Which method to run |
+| `--method` | `claro`/`owg` | Which method to run |
 | `--n_episodes` | 50 | Total episodes |
 | `--clutter_level` | (none) | `low`/`medium`/`high` preset |
 | `--lighting_mode` | `easy` | `easy`/`hard` |

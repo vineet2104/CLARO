@@ -6,6 +6,7 @@ scripts-to-ignore/
 
 # ─── Agent workspace (MILA bot) ───────────────────────────────────
 D0ANCTX3N3T/
+archieve/
 events/
 scratch/
 MEMORY.md

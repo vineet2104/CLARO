@@ -2012,15 +2012,21 @@ import pybullet as _pb
 
 # ── Grasp constants ──────────────────────────────────────────────────
 
+# Load CLARO-specific settings from benchmark config (single source of truth)
+import yaml as _yaml
+with open(os.path.join(os.path.dirname(__file__), "config", "benchmark.yaml")) as _f:
+    _BENCH = _yaml.safe_load(_f)
+_CLARO_CFG = _BENCH.get("claro", {})
+
 _GRIPPER_DEPTH      = 0.195     # Robotiq 2F-140 base → fingertip (m)
 _TABLE_Z            = 0.785     # table surface z in robot frame (m)
-_MAX_APPROACH_DEG   = 60.0      # max angle from vertical for 6-DOF (°)
+_MAX_APPROACH_DEG   = float(_CLARO_CFG.get("max_approach_deg", 60.0))
 _MAX_CONTACT_DIST   = 0.08      # max contact-to-centroid distance (m)
-_MIN_GRASP_CONF     = 0.65      # skip grasps below this confidence
-_MASK_BORDER_FRAC   = 0.10      # dilate mask by 10% of bbox diagonal
+_MIN_GRASP_CONF     = float(_CLARO_CFG.get("min_grasp_conf", 0.65))
+_MASK_BORDER_FRAC   = float(_CLARO_CFG.get("mask_border_frac", 0.10))
 
-_N_4DOF_ATTEMPTS    = 0         # disabled (§12: 4-DOF second attempt never works)
-_N_6DOF_ATTEMPTS    = 2         # 2 attempts (attempt 2 only recovers 6/88 grasps)
+_N_4DOF_ATTEMPTS    = int(_CLARO_CFG.get("n_4dof_attempts", 0))
+_N_6DOF_ATTEMPTS    = int(_CLARO_CFG.get("n_6dof_attempts", 2))
 _SETTLE_STEPS       = 60        # physics steps between attempts
 
 # GraspGen-frame → EE-frame conversion (Valts's corrected transform).
