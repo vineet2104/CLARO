@@ -29,21 +29,20 @@ class OwgPolicy:
     def predict(self,
                 obs: Dict[str, Any],
                 user_query: str,
-                grasps: Optional[List[tuple]] = None,
+                grasps: Optional[Dict[int, Any]] = None,
                 save_grounding_path: Optional[str] = None,
                 save_grasp_path: Optional[str] = None):
-        image, seg = obs['image'], obs['seg']
-        # per object mask and Grasp2D objects
-        obj_ids = np.unique(seg)[1:]
-        all_masks = np.stack([seg == objID for objID in obj_ids])
-        marker_data = {'masks': all_masks, 'labels': obj_ids}
+        image = obs["image"]
+        all_masks = np.asarray(obs["masks"], dtype=bool)
+        # marker IDs: 1, 2, ..., N
+        marker_ids = np.arange(1, len(all_masks) + 1, dtype=np.int32)
+        marker_data = {"masks": all_masks, "labels": marker_ids,}
 
         # grounding
         if self.vis:
-            # Visualize grounding visual prompt
-            visual_promppt, _ = self.grounder.prepare_image_prompt(
+            visual_prompt, _ = self.grounder.prepare_image_prompt(
                 image.copy(), marker_data)
-            marked_image_grounding = visual_promppt[-1]
+            marked_image_grounding = visual_prompt[-1]
             if save_grounding_path is not None:
                 os.makedirs(os.path.dirname(save_grounding_path), exist_ok=True)
                 Image.fromarray(marked_image_grounding).save(save_grounding_path)
@@ -51,55 +50,69 @@ class OwgPolicy:
         dets, target_mask, target_ids = self.grounder.request(text_query=user_query,
                                                     image=image.copy(),
                                                     data=marker_data)
+
         try:
-            target_mask_index = list(dets.keys())[0]
-            target_id = target_ids[0]  # assume single correct object
-        except IndexError:
-            print(f'Object not found: {user_query}')
-            return {'action': 'fail', 'reason': f'Target object not found: {user_query}.'}
+            target_id = int(target_ids[0])   # assume single correct object
+        except (IndexError, TypeError, ValueError):
+            print(f"Object not found: {user_query}")
+            return {
+                "action": "fail",
+                "reason": f"Target object not found: {user_query}.",
+            }
 
         # planning
         plan = self.planner.request(text_query=target_id,
-                                    image=image.copy(),
-                                    data=marker_data)
+                            image=image.copy(),
+                            data=marker_data)
         action = plan[0]
-        action['target_id'] = target_id
+        action["target_id"] = target_id
 
         # Sungsu change: catch failure cases.
         try:
-            obj_grasps = grasps[action['input']]
-        except (KeyError, IndexError):
-            print(f'Object {action["input"]} not detected in image.')
-            return {'action': 'fail', 'reason': f'Object {action["input"]} not detected in image.'}
+            input_id = int(action["input"])   # SAM marker ID
+            obj_grasps = grasps[input_id]
+        except (KeyError, TypeError, ValueError):
+            print(f"Marker {action.get('input')} has no grasp candidate list.")
+            return {
+                "action": "fail",
+                "reason": f"Marker {action.get('input')} has no grasp candidate list.",
+            }
 
         if obj_grasps is None or len(obj_grasps) == 0:
-            print(f'Object {action["input"]} has empty grasp candidate list.')
-            return {'action': 'fail', 'reason': f'Object {action["input"]} has empty grasp candidate list.'}
-        action['grasps'] = list(range(len(grasps[action['input']])))
+            print(f"Marker {input_id} has empty grasp candidate list.")
+            return {
+                "action": "fail",
+                "reason": f"Marker {input_id} has empty grasp candidate list.",
+            }
+        action["grasps"] = list(range(len(obj_grasps)))
 
-        # pick the right mask for ranking
+        # Pick the right SAM mask for grasp ranking.
         if action['action'] == 'pick':
             obj_mask = target_mask
         else:
             try:
-                obj_mask = all_masks[obj_ids.tolist().index(action['input'])]
+                obj_mask = all_masks[marker_ids.tolist().index(input_id)]
             except ValueError:
-                print(f'Object {action["input"]} not detected in current seg masks (obj_ids={obj_ids.tolist()})')
-                return {'action': 'fail', 'reason': f'Object {action["input"]} not detected in current seg masks (obj_ids={obj_ids.tolist()})'}
-
+                print(f'Marker {input_id} not detected in current SAM masks '
+                    f'(marker_ids={marker_ids.tolist()})')
+                return {
+                    'action': 'fail',
+                    'reason': f'Marker {input_id} not detected in current SAM masks.'
+                }
+    
         # grasp ranking
         if self.use_grasp_ranker:
 
             if not self.grasp_ranker.use_3d_prompt:
-                req_data = {'grasps': obj_grasps, 'mask': obj_mask}
+                req_data = {"grasps": obj_grasps, "mask": obj_mask}
                 inp_prompt = image.copy()
 
             else:
-                points = obs['points']
-                colors = image.reshape(-1, 3) / 255.
+                points = obs["points"]
+                colors = image.reshape(-1, 3) / 255.0
                 cloud = to_o3d(points, colors)
                 req_data = {
-                    'grasps': obj_grasps,
+                    "grasps": obj_grasps,
                 }
                 inp_prompt = cloud
 

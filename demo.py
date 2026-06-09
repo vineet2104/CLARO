@@ -25,6 +25,13 @@ import os
 import logging
 logging.disable(logging.WARNING)
 
+# Add the grconvnet and langsam folder to the system path so internal imports work
+base_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(base_dir)
+sys.path.append(os.path.join(base_dir, 'third_party'))
+sys.path.append(os.path.join(base_dir, 'third_party', 'grconvnet'))
+sys.path.append(os.path.join(base_dir, 'third_party', 'langsam'))
+
 import random
 import json
 import io
@@ -85,7 +92,7 @@ def _safe_close_demo(demo_obj) -> None:
     if demo_obj is None:
         return
     try:
-        demo_obj.env.close()
+        demo_obj.close()
     except Exception:
         pass
 
@@ -130,6 +137,28 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
         check_success_fn=check_target_in_basket,
     )
 
+def run_episode_owg(demo, target_name, target_obj_id, base_path,
+                    args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using OWG baseline."""
+    record = demo.run_owg_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
+
+    # Normalize output fields to match demo_new.py summary format.
+    return {
+        "status": record.get("status"),
+        "task_success": record.get("status") == "success",
+        "target_name": record.get("target_name", target_name),
+        "total_vlm_steps": record.get("steps", 0),
+        "manipulation_actions": record.get("steps", 0),
+        "grasp_attempts": record.get("steps", 0),
+        "grasp_successes": 1 if record.get("status") == "success" else 0,
+        "push_attempts": 0,
+        "push_successes": 0,
+        "objects_removed": [],
+        "action_history": [],
+        "fail_reason": record.get("fail_reason"),
+        **record,
+    }
+
 
 # ---------------------------------------------------------------------------
 # Environment setup
@@ -171,7 +200,7 @@ def setup_blender_rendering(demo, args, episode_seed, worker_id=None):
                 else "random_indoor_hdri")
     blender_port = args.blender_port
     if worker_id is not None:
-        blender_port = 9876 + worker_id
+        blender_port = 12000 + worker_id
     demo.env.camera.enable_blender_rendering(
         physics_client_id=demo.env.physicsClient,
         engine="EEVEE",
@@ -220,7 +249,7 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro"],
+                   choices=["claro", "owg"],
                    help="Method to run. 'claro' = CLARO-Agent.")
 
     # Episode config
@@ -261,7 +290,7 @@ def parse_args():
 
     # Output config
     p.add_argument("--output_dir", type=str, default=None)
-    p.add_argument("--blender_port", type=int, default=9876)
+    p.add_argument("--blender_port", type=int, default=12000)
     p.add_argument("--worker_id", type=int, default=None)
     p.add_argument("--save_blend_anim", type=int, default=0)
     p.add_argument("--max_eps_per_subprocess", type=int, default=0)
@@ -378,6 +407,16 @@ def main():
             "graspgen_sampler": graspgen_sampler,
         }
 
+    elif args.method == "owg":
+        from third_party.sam3 import SAM3Segmentator
+        print("\nLoading SAM3 model...")
+        sam_model = SAM3Segmentator()
+        print("SAM3 model loaded.\n")
+
+        models_dict = {
+            "sam_model": sam_model,
+        }
+
     # ── Create output directory ──
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.output_dir:
@@ -475,6 +514,9 @@ def main():
 
                 if models_dict.get("graspgen_sampler"):
                     demo.graspgen_sampler = models_dict["graspgen_sampler"]
+                
+                if models_dict.get("sam_model"):
+                    demo.sam3_segmentator = models_dict["sam_model"]
 
                 if args.renderer == "blender":
                     setup_blender_rendering(demo, args, episode_seed,
@@ -557,6 +599,13 @@ def main():
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)
+                    
+                        elif args.method == "owg":
+                            record = run_episode_owg(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
                         else:
                             raise ValueError(f"Unknown method: {args.method}")
                     except Exception as e:

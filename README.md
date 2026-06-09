@@ -2,6 +2,15 @@
 
 A benchmarking framework for evaluating VLM-driven robotic grasping methods in cluttered tabletop scenes. The system provides a configurable simulation environment with varying clutter densities and lighting conditions, and a modular interface for plugging in different grasping methods.
 
+## How to Use OWG
+
+All arguments remain the same as the default usage. To run OWG, set the method argument to `owg`:
+
+```bash
+python python demo_parallel.py --method owg --n_episodes 50 --clutter_level low --seed 42 --lighting_mode easy
+```
+
+
 ## Problem Setup
 
 A UR5 robot with a Robotiq 2F-140 gripper must grasp a named target object from a cluttered pile and place it in a basket. The target is deliberately spawned at the bottom of the pile so it gets occluded by distractors.
@@ -104,7 +113,7 @@ PointNet2 compiles CUDA kernels for ball query / grouping / sampling. Requires `
 Blender >= 4.4 is required. It is already installed system-wide at `/opt/blender/blender`. Set the environment variable before running experiments:
 
 ```bash
-export BLENDER=/opt/blender/blender
+export BLENDER=/data/sungsu/open-vocab-grasping/CLARO-Robot/blender-5.1.0-linux-x64/blender
 export DISPLAY=:100   # Xvfb virtual display (already running on the cluster)
 ```
 
@@ -179,7 +188,7 @@ python demo_parallel.py \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--method` | `claro` | Which method to run |
+| `--method` | `claro`/`org` | Which method to run |
 | `--n_episodes` | 50 | Total episodes |
 | `--clutter_level` | (none) | `low`/`medium`/`high` preset |
 | `--lighting_mode` | `easy` | `easy`/`hard` |
@@ -294,7 +303,7 @@ Render `.blend` animation files to MP4:
 ```bash
 python scripts/render_blend_to_mp4.py path/to/scene.blend \
     --camera thirdperson \
-    --blender /opt/blender/blender
+    --blender /data/sungsu/open-vocab-grasping/CLARO-Robot/blender-5.1.0-linux-x64/blender
 ```
 
 Cameras: `thirdperson` (default), `topdown`, `side`.
