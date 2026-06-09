@@ -197,6 +197,30 @@ python demo_parallel.py \
 | `--model_name` | `gcp/google/gemini-3.1-pro-preview` | Planner VLM |
 | `--n_workers` | 4 | Parallel workers (demo_parallel only) |
 
+### Benchmark Configuration
+
+All fairness-critical settings live in a single file: **`config/benchmark.yaml`**
+
+```yaml
+# Shared (both methods use these)
+max_actions: 10         # manipulation budget per episode
+n_grasp_attempts: 2     # physical grasp retries per action
+camera: ...             # identical perception for both
+
+# Method-specific sections
+claro:
+  min_grasp_conf: 0.65
+  n_6dof_attempts: 2
+  ...
+
+owg:
+  n_grasp_generation: 4
+  use_grasp_ranker: true
+  ...
+```
+
+To change a shared setting (e.g., increase budget), edit only `config/benchmark.yaml` — both methods pick it up automatically. This ensures fair comparison between methods.
+
 ### Reproducibility
 
 Same `--seed` produces identical scenes, object selections, and spawn configurations. Episode seeds are deterministic: `episode_seed = base_seed + 1000 * episode_index`.
