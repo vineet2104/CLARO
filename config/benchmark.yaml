@@ -96,6 +96,11 @@ claro:
 # =============================================================================
 
 owg:
+  # VLM model name for OWG's grounding, planning, and grasp ranking.
+  # Overrides model_name in config/pyb/OWG.yaml request sections.
+  # Can also be overridden by the --model_name CLI flag.
+  model_name: 'gpt-5.4'
+
   # Number of grasp candidates GR-ConvNet generates per SAM mask.
   # These are then ranked by the VLM grasp ranker.
   n_grasp_generation: 4

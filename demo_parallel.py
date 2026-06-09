@@ -71,6 +71,7 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
     ]
     if args.clutter_level:
         cmd.extend(["--clutter_level", args.clutter_level])
+    cmd.extend(["--occlusion_threshold", str(args.occlusion_threshold)])
     cmd.extend([
         # Parallel-specific
         "--output_dir", worker_dir,
@@ -242,17 +243,42 @@ def merge_results(save_dir: str, n_workers: int):
     n_success = sum(1 for r in all_records if r.get("task_success"))
     success_rate = (n_success / n_total * 100) if n_total else 0.0
 
+    # Clutter category breakdown
+    low_results = [r for r in all_records if r.get("clutter_category") == "low"]
+    high_results = [r for r in all_records if r.get("clutter_category") == "high"]
+    n_low = len(low_results)
+    n_high = len(high_results)
+    low_success = sum(1 for r in low_results if r.get("task_success"))
+    high_success = sum(1 for r in high_results if r.get("task_success"))
+    low_rate = (low_success / n_low * 100) if n_low else 0.0
+    high_rate = (high_success / n_high * 100) if n_high else 0.0
+
     summary = {
         "n_total": n_total,
         "n_success": n_success,
         "success_rate": round(success_rate, 2),
         "n_error": sum(1 for r in all_records if r.get("status") == "error"),
+        "clutter_low_episodes": n_low,
+        "clutter_low_success": low_success,
+        "clutter_low_rate": round(low_rate, 2),
+        "clutter_high_episodes": n_high,
+        "clutter_high_success": high_success,
+        "clutter_high_rate": round(high_rate, 2),
     }
     with open(os.path.join(save_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
 
-    print(f"\n  Merged {n_total} results → {merged_path}")
-    print(f"  Success rate: {n_success}/{n_total} = {success_rate:.1f}%")
+    print(f"\n{'='*60}")
+    print(f"  MERGED SUMMARY  ({n_total} episodes)")
+    print(f"{'='*60}")
+    print(f"  Overall Success Rate: {n_success}/{n_total} = {success_rate:.1f}%")
+    print(f"")
+    print(f"  Clutter Breakdown:")
+    print(f"    Low  (occ ≤ threshold): "
+          f"{low_success}/{n_low} = {low_rate:.1f}%  ({n_low} episodes)")
+    print(f"    High (occ > threshold): "
+          f"{high_success}/{n_high} = {high_rate:.1f}%  ({n_high} episodes)")
+    print(f"{'='*60}")
     return all_records
 
 
@@ -287,8 +313,11 @@ def parse_args():
     p.add_argument("--use_planes", type=int, default=1)
     p.add_argument("--num_pc_points", type=int, default=4000)
     p.add_argument("--two_pass_spawn", type=int, default=0)
-    p.add_argument("--clutter_level", type=str, default=None,
+    p.add_argument("--clutter_level", type=str, default="high",
                    choices=["low", "medium", "high"])
+    p.add_argument("--occlusion_threshold", type=float, default=0.55,
+                   help="Occlusion threshold for clutter categorization. "
+                        "<=threshold = 'low', >threshold = 'high'.")
     p.add_argument("--annotations", type=str,
                    default="./owg_robot/assets/object_annotations_eval.json")
     p.add_argument("--graspgen_config", type=str,

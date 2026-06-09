@@ -287,9 +287,12 @@ def parse_args():
     p.add_argument("--lighting_mode", type=str, default="easy",
                    choices=["easy", "hard"])
     p.add_argument("--use_planes", type=int, default=1, choices=[0, 1])
-    p.add_argument("--clutter_level", type=str, default=None,
+    p.add_argument("--clutter_level", type=str, default="high",
                    choices=["low", "medium", "high"])
     p.add_argument("--two_pass_spawn", type=int, default=0)
+    p.add_argument("--occlusion_threshold", type=float, default=0.55,
+                   help="Occlusion threshold for clutter categorization. "
+                        "<=threshold = 'low', >threshold = 'high'.")
 
     # GraspGen config
     p.add_argument("--graspgen_config", type=str,
@@ -543,6 +546,16 @@ def main():
                 if models_dict.get("sam_model"):
                     demo.sam3_segmentator = models_dict["sam_model"]
 
+                # Override OWG policy model_name from benchmark config / CLI
+                if args.method == "owg" and hasattr(demo, "policy"):
+                    _owg_model = args.model_name
+                    if _owg_model == DEFAULT_MODEL and "owg" in BENCHMARK_CFG:
+                        _owg_model = BENCHMARK_CFG["owg"].get("model_name", _owg_model)
+                    for _prompter in [demo.policy.grounder, demo.policy.planner]:
+                        _prompter.request_config["model_name"] = _owg_model
+                    if demo.policy.use_grasp_ranker:
+                        demo.policy.grasp_ranker.request_config["model_name"] = _owg_model
+
                 if args.renderer == "blender":
                     setup_blender_rendering(demo, args, episode_seed,
                                             args.worker_id)
@@ -583,6 +596,10 @@ def main():
             _, occ_stats = demo.pick_most_occluded_target()
             target_occ = occ_stats.get("occlusion", {}).get(target_obj_id, 0.0)
 
+            # Categorize clutter based on measured occlusion
+            clutter_category = ("low" if target_occ <= args.occlusion_threshold
+                                else "high")
+
             # Capture settled segmentation
             _, _, settled_seg = demo.env.camera.get_cam_img_pybullet()
 
@@ -598,6 +615,7 @@ def main():
                     "target_name": target_display_name,
                     "target_obj_id": int(target_obj_id),
                     "target_occlusion": round(target_occ, 3),
+                    "clutter_category": clutter_category,
                     "n_objects": len(demo.env.obj_ids),
                     "episode_seed": episode_seed,
                 }, f, indent=2)
@@ -613,7 +631,7 @@ def main():
                     print(f"\n{'='*60}")
                     print(f"  Episode {ep+1}/{args.n_episodes} [{args.method}]")
                     print(f"  Task: Grasp the \"{target_display_name}\"")
-                    print(f"  Target occlusion: {target_occ:.0%}")
+                    print(f"  Target occlusion: {target_occ:.0%} → clutter={clutter_category}")
                     print(f"  Objects: {list(demo.env.obj_names)}")
                     print(f"  Seed: {episode_seed}")
                     print(f"{'='*60}")
@@ -657,6 +675,7 @@ def main():
                 "episode": int(ep),
                 "episode_seed": int(episode_seed),
                 "target_occlusion": round(target_occ, 3),
+                "clutter_category": clutter_category,
                 "model_name": args.model_name,
                 "method": args.method,
                 "pointing_model": args.pointing_model,
@@ -670,6 +689,7 @@ def main():
                 "episode": int(ep),
                 "target_name": target_display_name,
                 "target_occlusion": round(target_occ, 3),
+                "clutter_category": clutter_category,
                 "task_success": record.get("task_success", False),
                 "status": record.get("status"),
                 "total_vlm_steps": record.get("total_vlm_steps"),
@@ -739,11 +759,28 @@ def main():
         if total_push_attempts else 0.0
     avg_steps = np.mean([r.get("total_vlm_steps", 0) for r in results]) if results else 0
 
+    # Clutter category breakdown
+    low_results = [r for r in results if r.get("clutter_category") == "low"]
+    high_results = [r for r in results if r.get("clutter_category") == "high"]
+    n_low = len(low_results)
+    n_high = len(high_results)
+    low_success = sum(1 for r in low_results if r.get("task_success"))
+    high_success = sum(1 for r in high_results if r.get("task_success"))
+    low_rate = (low_success / n_low * 100) if n_low else 0.0
+    high_rate = (high_success / n_high * 100) if n_high else 0.0
+
     print(f"\n{'='*60}")
     print(f"  SUMMARY  ({n_total} episodes, method={args.method})")
     print(f"{'='*60}")
-    print(f"  Success Rate: {n_success}/{n_total} = {success_rate:.1f}%")
+    print(f"  Overall Success Rate: {n_success}/{n_total} = {success_rate:.1f}%")
     print(f"  Avg Steps: {avg_steps:.1f}")
+    print(f"")
+    print(f"  Clutter Breakdown (threshold={args.occlusion_threshold:.0%}):")
+    print(f"    Low  (occ ≤ {args.occlusion_threshold:.0%}): "
+          f"{low_success}/{n_low} = {low_rate:.1f}%  ({n_low} episodes)")
+    print(f"    High (occ > {args.occlusion_threshold:.0%}): "
+          f"{high_success}/{n_high} = {high_rate:.1f}%  ({n_high} episodes)")
+    print(f"")
     if total_grasp_attempts:
         print(f"  Grasps: {total_grasp_successes}/{total_grasp_attempts} = {grasp_rate:.1f}%")
     if total_push_attempts:
@@ -757,6 +794,13 @@ def main():
         "n_success": n_success,
         "success_rate": round(success_rate, 2),
         "avg_steps": round(float(avg_steps), 2),
+        "clutter_low_episodes": n_low,
+        "clutter_low_success": low_success,
+        "clutter_low_rate": round(low_rate, 2),
+        "clutter_high_episodes": n_high,
+        "clutter_high_success": high_success,
+        "clutter_high_rate": round(high_rate, 2),
+        "occlusion_threshold": args.occlusion_threshold,
     }
     with open(os.path.join(save_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
