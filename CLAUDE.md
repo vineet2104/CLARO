@@ -48,9 +48,10 @@ export DISPLAY=:100
 
 ### API Keys
 
-Create `.env` in repo root:
+Create `.env` in repo root (auto-loaded by `demo.py` at startup):
 ```
-GOOGLE_API_KEY=...          # For Gemini direct
+GOOGLE_API_KEY=...          # For Gemini direct (CLARO)
+OPENAI_API_KEY=...          # For OpenAI GPT (OWG)
 NV_API_KEY=...              # For NVIDIA API (Gemini via proxy)
 XAI_API_KEY=...             # For xAI/Grok (optional)
 OPENROUTER_API_KEY=...      # For OpenRouter (optional)
@@ -139,13 +140,27 @@ Blender runs as a separate process connected via socket:
 
 ## Clutter Level Details
 
+### Spawn Presets (`--clutter_level`)
+
 | Level | Objects | Basket Scale | Two-Pass | Effect |
 |-------|---------|--------------|----------|--------|
 | `low` | 7-10 | 1.5× (larger) | No | Spread out, minimal occlusion |
 | `medium` | 10-12 | 1.0× | No | Moderate pile, some occlusion |
-| `high` | 15 | 1.0× | Yes | Dense pile, heavy occlusion |
+| `high` (default) | 15 | 1.0× | Yes | Dense pile, heavy occlusion |
 
 Two-pass spawn: First batch settles, then second batch dropped on top → deeper occlusion.
+
+### Post-Hoc Clutter Categorization
+
+The reported clutter category is determined by the **measured target occlusion** after
+the scene settles, not by the spawn preset:
+
+- `low`: target occlusion ≤ `--occlusion_threshold` (default 0.55)
+- `high`: target occlusion > threshold
+
+This means even with `--clutter_level high`, episodes where the target happens to
+land on top (low occlusion) are categorized as `low`. The summary reports success
+rate per category for a fair difficulty-aware analysis.
 
 ## Lighting Modes
 

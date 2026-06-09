@@ -119,9 +119,10 @@ export DISPLAY=:100   # Xvfb virtual display (already running on the cluster)
 
 ### 5. API Keys
 
-Create `.env` in repo root:
+Create `.env` in repo root. These are auto-loaded by `demo.py` at startup:
 ```
 GOOGLE_API_KEY=<your-gemini-key>
+OPENAI_API_KEY=<your-openai-key>      # Required for OWG (uses GPT-5.4)
 NV_API_KEY=<nvidia-api-key>           # Optional: Gemini via NVIDIA proxy
 XAI_API_KEY=<xai-key>                 # Optional: Grok models
 OPENROUTER_API_KEY=<openrouter-key>   # Optional: OpenRouter models
@@ -162,11 +163,10 @@ python demo.py --method claro --n_episodes 1 --only_ep 0 --seed 42
 ### Single Process
 
 ```bash
-# 1 episode, CLARO method, medium clutter, easy lighting
+# 1 episode, CLARO method, high clutter (default), easy lighting
 python demo.py \
     --method claro \
     --n_episodes 1 \
-    --clutter_level medium \
     --lighting_mode easy \
     --seed 42
 ```
@@ -179,7 +179,6 @@ python demo_parallel.py \
     --method claro \
     --n_workers 8 \
     --n_episodes 50 \
-    --clutter_level high \
     --lighting_mode hard \
     --seed 7000000
 ```
@@ -190,12 +189,13 @@ python demo_parallel.py \
 |------|---------|-------------|
 | `--method` | `claro`/`owg` | Which method to run |
 | `--n_episodes` | 50 | Total episodes |
-| `--clutter_level` | (none) | `low`/`medium`/`high` preset |
+| `--clutter_level` | `high` | `low`/`medium`/`high` spawn preset |
 | `--lighting_mode` | `easy` | `easy`/`hard` |
 | `--max_actions` | 10 | Manipulation budget per episode |
 | `--seed` | random | Master seed (episode_seed = seed + 1000*ep) |
 | `--model_name` | `gcp/google/gemini-3.1-pro-preview` | Planner VLM |
 | `--n_workers` | 4 | Parallel workers (demo_parallel only) |
+| `--occlusion_threshold` | 0.55 | Cutoff for clutter categorization |
 
 ### Benchmark Configuration
 
@@ -220,6 +220,23 @@ owg:
 ```
 
 To change a shared setting (e.g., increase budget), edit only `config/benchmark.yaml` — both methods pick it up automatically. This ensures fair comparison between methods.
+
+### Clutter Categorization
+
+Clutter difficulty is determined **post-hoc** from the target object's measured occlusion after the scene settles — not from the spawn preset:
+
+- **Low clutter**: target occlusion ≤ 55% (visible or partially occluded)
+- **High clutter**: target occlusion > 55% (heavily buried)
+
+The default spawn uses `--clutter_level high` (15 objects, two-pass stacking) to produce a mix of both categories naturally. The summary reports success rate for each:
+
+```
+  Clutter Breakdown (threshold=55%):
+    Low  (occ ≤ 55%): 28/32 = 87.5%  (32 episodes)
+    High (occ > 55%): 7/18 = 38.9%  (18 episodes)
+```
+
+Adjust the threshold with `--occlusion_threshold 0.55`.
 
 ### Reproducibility
 
