@@ -74,13 +74,32 @@ owg_robot/assets/object_annotations_eval.json  # Object metadata (tracked)
 ```
 demo_parallel.py
   └── spawns N × demo.py workers (subprocess)
-        └── demo.py sets up environment
-              └── calls run_episode_claro() or run_episode_<baseline>()
-                    └── claro/agent.py: ClaroAgent.step() loop
-                          ├── calls VLM (claro/models.py)
-                          ├── dispatches perception (claro/perception.py)
-                          └── dispatches actions (claro/actions.py)
+        └── demo.py loads config/benchmark.yaml (shared settings)
+              └── sets up environment (RobotEnvUI)
+                    └── calls run_episode_claro() or run_episode_owg()
+                          ├── claro: ClaroAgent.step() loop
+                          │     ├── calls VLM (claro/models.py)
+                          │     ├── dispatches perception (claro/perception.py)
+                          │     └── dispatches actions (claro/actions.py)
+                          └── owg: RobotEnvUI.run_owg_episode()
+                                ├── SAM3 grounding + GR-ConvNet grasps
+                                ├── VLM planning (pick/remove decisions)
+                                └── grasp execution via env.put_grasps_in_tray()
 ```
+
+### Configuration
+
+```
+config/benchmark.yaml        ← SINGLE SOURCE OF TRUTH for fair comparison
+                               Shared: max_actions, n_grasp_attempts, camera
+                               claro: section (min_grasp_conf, n_6dof_attempts, ...)
+                               owg: section (n_grasp_generation, policy_config, ...)
+config/pyb/OWG.yaml          ← OWG VLM prompt templates and model names
+config/pyb/env.yaml          ← Legacy env config (overridden by benchmark.yaml)
+```
+
+Both methods and `tools.py` read from `config/benchmark.yaml` at startup.
+To change shared settings (budget, grasp retries, camera), edit only this file.
 
 ### Environment (owg_robot/)
 
