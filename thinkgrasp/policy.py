@@ -197,7 +197,7 @@ class ThinkGraspPolicy:
                 Image.fromarray(marked_image_grounding).save(save_grounding_path)
 
         boxes_list = boxes.cpu().numpy().tolist()
-        cropping_box = self.create_cropping_box_from_boxes(boxes_list, (color_image.shape[1], color_image.shape[0]), margin=20) # TODO: abalation on margin
+        cropping_box = self.create_cropping_box_from_boxes(boxes_list, (color_image.shape[1], color_image.shape[0]), margin=40) # TODO: abalation on margin
 
         # Visualize cropping
         if self.vis:
