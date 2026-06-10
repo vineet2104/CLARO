@@ -1623,7 +1623,7 @@ class Environment:
     _GG_OBJ_SPIN_FRIC    = 0.3
     _GG_OBJ_ROLL_FRIC    = 0.01
 
-    def boost_friction_for_graspgen(self, obj_id: int):
+    def boost_friction(self, obj_id: int):
         """Increase finger-pad and object friction for GraspGen grasps.
 
         Called once per scene before any 6-DOF grasp attempts.
@@ -1639,6 +1639,39 @@ class Environment:
                          lateralFriction=self._GG_OBJ_LAT_FRIC,
                          spinningFriction=self._GG_OBJ_SPIN_FRIC,
                          rollingFriction=self._GG_OBJ_ROLL_FRIC)
+
+    def get_closest_obj_id_to_grasp(self, grasp_xyz):
+        """
+        Choose the closest object ID to a grasp position.
+        Uses live PyBullet object positions because objects may move after attempts.
+        """
+        if len(self.obj_ids) == 0:
+            return None
+
+        grasp_xyz = np.asarray(grasp_xyz, dtype=np.float32)
+
+        best_obj_id = None
+        best_dist = float("inf")
+
+        for obj_id in self.obj_ids:
+            obj_pos, _ = p.getBasePositionAndOrientation(obj_id)
+
+            # Use XY distance. Z differs between grasp point and object base/center.
+            dist = np.linalg.norm(np.asarray(obj_pos[:2]) - grasp_xyz[:2])
+
+            if dist < best_dist:
+                best_dist = dist
+                best_obj_id = obj_id
+
+        if self.debug and best_obj_id is not None:
+            try:
+                obj_name = self.obj_names[self.obj_ids.index(best_obj_id)]
+            except Exception:
+                obj_name = "unknown"
+            print(f"[Grasp] Closest object for friction boost: "
+                f"id={best_obj_id}, name={obj_name}, xy_dist={best_dist:.3f}m")
+
+        return best_obj_id
 
     def put_obj_in_tray_6dof(self,
                              obj_id: int,
@@ -1671,7 +1704,7 @@ class Environment:
             return False, False
 
         # Boost friction once before the attempt loop
-        self.boost_friction_for_graspgen(obj_id)
+        self.boost_friction(obj_id)
 
         tz = self.TARGET_ZONE_POS
 
@@ -1685,7 +1718,7 @@ class Environment:
                 self.reset_robot()
                 self.dummy_simulation_steps(10)
                 # Re-boost friction (reset may reload dynamics)
-                self.boost_friction_for_graspgen(obj_id)
+                self.boost_friction(obj_id)
 
             # ── GRASP (normal speed, approach from 1.25) ──
             self.move_gripper(0.1)
@@ -1742,6 +1775,13 @@ class Environment:
         LID = []
         for j, g in enumerate(grasps, start=1):
             x, y, z, yaw, opening_len, obj_height = g
+
+            # Boost friction for the object closest to this 4DoF grasp pose
+            candidate_obj_id = self.get_closest_obj_id_to_grasp((x, y, z))
+            if candidate_obj_id is not None:
+                self.boost_friction_for_graspgen(candidate_obj_id)
+            else:
+                print("[Grasp] Warning: no object found for friction boost.")
 
             if vis:
                 if len(LID) > 0:
@@ -1832,7 +1872,14 @@ class Environment:
             if j > 1:
                 self.reset_robot()
                 self.dummy_simulation_steps(10)
-            
+
+            # Choose candidate object from grasp pose and boost friction before grasp
+            candidate_obj_id = self.get_closest_obj_id_to_grasp(candidate_pose[:3])
+            if candidate_obj_id is not None:
+                self.boost_friction(candidate_obj_id)
+            else:
+                print("[Grasp] Warning: no object found for friction boost.")
+
             print(f"Grasp: {candidate_pose}")
             succes_grasp, grasped_obj_id, grasp_orn = self.grasp_6dof(candidate_pose)
 
