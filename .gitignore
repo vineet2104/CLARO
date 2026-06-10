@@ -1,5 +1,6 @@
 # ─── Rollout outputs ───────────────────────────────────────────────
 rollouts/
+archieve/
 
 # ─── Debug/scratch files ───────────────────────────────────────────
 scripts-to-ignore/

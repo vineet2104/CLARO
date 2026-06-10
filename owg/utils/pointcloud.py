@@ -3,6 +3,151 @@ import open3d as o3d
 import trimesh
 import copy
 import os
+import time
+
+class ReusableO3DViewer:
+    def __init__(self, width=960, height=720, visible=True):
+        # Must be VisualizerWithKeyCallback to listen for key presses
+        self.vis = o3d.visualization.VisualizerWithKeyCallback()
+        self.vis.create_window(
+            window_name="Grasp Debug - Drag to rotate, SPACE to advance, Q to quit",
+            width=width,
+            height=height,
+            visible=visible,
+        )
+        self.created = True
+        self.current_geoms = []
+        self.is_paused = False
+
+        # Press Q (81) to close
+        def exit_action(vis):
+            self.close()
+            return False
+        self.vis.register_key_callback(81, exit_action)
+
+        # Press Spacebar (32) to unpause and advance the loop
+        def continue_action(vis):
+            self.is_paused = False
+            return False
+        self.vis.register_key_callback(32, continue_action)
+
+    def show(self, geometries, lookat=None, front=None, up=None, zoom=None):
+        if not self.created:
+            raise RuntimeError("Visualizer window was not created.")
+
+        for g in self.current_geoms:
+            try:
+                self.vis.remove_geometry(g, reset_bounding_box=False)
+            except Exception:
+                pass
+        self.current_geoms = []
+
+        first = True
+        for g in geometries:
+            self.vis.add_geometry(g, reset_bounding_box=first)
+            self.current_geoms.append(g)
+            first = False
+
+        ctr = self.vis.get_view_control()
+        if lookat is not None:
+            ctr.set_lookat(np.asarray(lookat, dtype=np.float64))
+        if front is not None:
+            ctr.set_front(np.asarray(front, dtype=np.float64))
+        if up is not None:
+            ctr.set_up(np.asarray(up, dtype=np.float64))
+        if zoom is not None:
+            ctr.set_zoom(float(zoom))
+
+        for g in self.current_geoms:
+            try:
+                self.vis.update_geometry(g)
+            except Exception:
+                pass
+
+        self.vis.poll_events()
+        self.vis.update_renderer()
+
+    def spin(self):
+        """
+        Traps the visualizer in an active event loop so you can drag the POV.
+        Stops spinning when you press Spacebar.
+        """
+        if not self.created:
+            return
+
+        self.is_paused = True
+        while self.is_paused and self.created:
+            self.vis.poll_events()
+            self.vis.update_renderer()
+            time.sleep(0.02) # Sleeps 20ms so it doesn't fry your CPU
+
+    def close(self):
+        if self.created:
+            self.vis.destroy_window()
+            self.created = False
+
+class O3DImageRenderer:
+    def __init__(self, width=224, height=224, background_color=(1, 1, 1)):
+        self.width = width
+        self.height = height
+        self.vis = o3d.visualization.Visualizer()
+        self.vis.create_window(
+            window_name="offscreen_o3d",
+            width=width,
+            height=height,
+            visible=False
+        )
+        ro = self.vis.get_render_option()
+        ro.background_color = np.asarray(background_color, dtype=np.float64)
+        self._added = []
+
+    def render(self, geometry_list, lookat, front, up, zoom):
+        # Remove previous geometries
+        for g in self._added:
+            try:
+                self.vis.remove_geometry(g, reset_bounding_box=False)
+            except Exception:
+                pass
+        self._added = []
+
+        # Add current geometries
+        first = True
+        for g in geometry_list:
+            self.vis.add_geometry(g, reset_bounding_box=first)
+            self._added.append(g)
+            first = False
+
+        ctr = self.vis.get_view_control()
+        ctr.set_lookat(np.asarray(lookat, dtype=np.float64))
+        ctr.set_front(np.asarray(front, dtype=np.float64))
+        ctr.set_up(np.asarray(up, dtype=np.float64))
+        ctr.set_zoom(float(zoom))
+
+        # Update each geometry before rendering
+        for g in self._added:
+            self.vis.update_geometry(g)
+
+        self.vis.poll_events()
+        self.vis.update_renderer()
+
+        # Capture the screen as a numpy array
+        image = self.vis.capture_screen_float_buffer(do_render=True)
+        image_np = (np.asarray(image) * 255).astype(np.uint8)
+        return image_np
+
+    def close(self):
+        if self.vis is not None:
+            self.vis.destroy_window()
+            self.vis = None
+
+_GLOBAL_RENDERER = None
+
+def get_global_renderer(width=448, height=448):
+    """Ensures only ONE Open3D window is ever created across all scenes."""
+    global _GLOBAL_RENDERER
+    if _GLOBAL_RENDERER is None:
+        _GLOBAL_RENDERER = O3DImageRenderer(width=width, height=height)
+    return _GLOBAL_RENDERER
 
 def to_o3d(points, colors=None, normals=None):
     x = o3d.geometry.PointCloud()

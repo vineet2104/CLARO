@@ -27,6 +27,19 @@ from owg.utils.config import load_config
 from owg.utils.image import compute_mask_center_of_mass, compute_mask_bounding_box, compute_mask_contour
 from owg.utils.grasp import Grasp2D
 
+# Fix supervision version error
+if not hasattr(Color, "red"):
+    Color.red = staticmethod(lambda: Color.RED)
+if not hasattr(Color, "blue"):
+    Color.blue = staticmethod(lambda: Color.BLUE)
+if not hasattr(Color, "green"):
+    Color.green = staticmethod(lambda: Color.GREEN)
+if not hasattr(Color, "black"):
+    Color.black = staticmethod(lambda: Color.BLACK)
+if not hasattr(Color, "white"):
+    Color.white = staticmethod(lambda: Color.WHITE)
+if not hasattr(ColorPalette, "default"):
+    ColorPalette.default = classmethod(lambda cls: cls.DEFAULT)
 
 # helper function
 def display_image(path_or_array, size=(10, 10)):

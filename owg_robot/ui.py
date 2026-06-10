@@ -11,6 +11,9 @@ from owg_robot.camera import Camera
 from owg.policy import OwgPolicy
 from owg.utils.config import load_config
 from owg.utils.grasp import Grasp2D
+
+from thinkgrasp.policy import ThinkGraspPolicy
+
 try:
     from third_party.grconvnet import load_grasp_generator
 except ImportError:
@@ -45,7 +48,8 @@ class RobotEnvUI:
              basket_wall_height: float = 0.12,
              use_planes: bool = False,
              gripper_type: str = '140',
-             two_pass_spawn: bool = True):
+             two_pass_spawn: bool = True,
+             policy_type: str = "claro"):
         """
         Args:
             config:              Environment config dict or path to YAML.
@@ -72,6 +76,10 @@ class RobotEnvUI:
         self.selected_obj_folders = selected_obj_folders
         self.asset_path = asset_path
         self._two_pass_spawn = two_pass_spawn
+        self.policy_type = str(policy_type).lower()
+        if self.policy_type not in ("claro", "owg", "thinkgrasp"):
+            raise ValueError(f"Unsupported policy_type={policy_type}.")
+        self.policy = None
 
         # init env
         print("[RobotEnvUI] Initializing camera and PyBullet environment...", flush=True)
@@ -103,19 +111,6 @@ class RobotEnvUI:
 
         self.env.dummy_simulation_steps(10)
 
-        # init OWG policy
-        print("[RobotEnvUI] Loading OWG policy...", flush=True)
-        self.policy = OwgPolicy(
-            self.cfg.policy.config_path,
-            verbose=self.cfg.policy.verbose,
-            vis=self.cfg.policy.vis,
-            use_grasp_ranker=self.cfg.policy.use_grasp_ranker)
-        print("[RobotEnvUI] OWG policy loaded.", flush=True)
-
-        self.grasp_rank_3d = False
-        if self.cfg.policy.use_grasp_ranker:
-            self.grasp_rank_3d = self.policy.grasp_ranker.use_3d_prompt
-
         # spawn scene
         print("[RobotEnvUI] Spawning scene...", flush=True)
         obs = self.spawn(self.n_objects, spawn_dir=spawn_dir,
@@ -128,8 +123,13 @@ class RobotEnvUI:
             self.grasp_generator = load_grasp_generator(self.env.camera)
         else:
             self.grasp_generator = None
-        self.graspgen_sampler = None  # assigned by demo.py after loading
-        self.sam3_segmentator = None  # assigned by demo.py after loading
+        
+        # assigned by demo.py after loading
+        self.graspgen_sampler = None
+        self.sam3_segmentator = None
+        self.langsam_model = None
+        self.graspnet_model = None
+
         print("[RobotEnvUI] Init complete.", flush=True)
 
         self.n_action_attempts = self.cfg.n_action_attempts
@@ -148,6 +148,41 @@ class RobotEnvUI:
         print("[GraspGen] Initializing sampler (loading checkpoints)...")
         self.graspgen_sampler = GraspGenSampler(cfg)
         print("[GraspGen] Sampler ready.")
+
+    def load_policy(self):
+        """
+        Load policy after models are loaded
+        """
+        
+        if self.policy_type == "owg":
+            print("[RobotEnvUI] Loading OWG policy...", flush=True)
+            self.policy = OwgPolicy(
+                self.cfg.policy.config_path,
+                verbose=self.cfg.policy.verbose,
+                vis=self.cfg.policy.vis,
+                use_grasp_ranker=self.cfg.policy.use_grasp_ranker)
+            print("[RobotEnvUI] OWG policy loaded.", flush=True)
+
+            self.grasp_rank_3d = False
+            if self.cfg.policy.use_grasp_ranker:
+                self.grasp_rank_3d = self.policy.grasp_ranker.use_3d_prompt
+
+        elif self.policy_type == "thinkgrasp":
+            if self.langsam_model is None:
+                raise RuntimeError("langsam_model is not assigned. Set ui.langsam_model before loading thinkgrasp policy.")
+
+            if self.graspnet_model is None:
+                raise RuntimeError("graspnet_model is not assigned. Set ui.graspnet_model before loading thinkgrasp policy.")
+
+            print("[RobotEnvUI] Loading ThinkGrasp policy...", flush=True)
+            self.policy = ThinkGraspPolicy(
+                self.cfg.policy.config_path,
+                verbose=self.cfg.policy.verbose,
+                vis=self.cfg.policy.vis,
+                langsam_model=self.langsam_model,
+                graspnet_model=self.graspnet_model,
+            )
+            print("[RobotEnvUI] ThinkGrasp policy loaded.", flush=True)
 
     def spawn(self, n_objects, spawn_dir: Optional[str] = None,
               two_pass: bool = False): 
@@ -620,31 +655,36 @@ class RobotEnvUI:
             - GT mode:  action["input"] is obj_id and grasps is obj_id -> grasp list
         """
         if action["action"] in ("remove", "pick"):
-            action_id = int(action["input"])
-            target_id = int(action["target_id"])
+            if self.policy_type == 'owg':
+                action_id = int(action["input"])
+                target_id = int(action["target_id"])
 
-            success_grasp, success_target = self.env.put_grasps_in_tray(
-                grasps[action_id], grasp_indices=action.get("grasps", None))
+                success_grasp, success_target = self.env.put_grasps_in_tray_4dof(
+                    grasps[action_id], grasp_indices=action.get("grasps", None))
+
+                done = (action_id == target_id)
+                done_msg = f'Done {action["action"]} {action_id}'
+
+            elif self.policy_type == 'thinkgrasp':
+                success_grasp, success_target = self.env.put_grasps_in_tray_6dof(
+                    poses=action['poses'])
+
+                done = True # TODO: actually done is not used.
+                done_msg = "[ThinkGrasp] Done 6DOF grasp."
+
         else:
             print(f"[Action] Unknown action type: {action.get('action')}")
-            success_grasp, success_target = False, False
+            return False, False
 
         for _ in range(30):
             self.env.step_simulation()
 
         if not success_grasp or not success_target:
             print("[Action] Action failed.")
-            success, done = False, False
+            return False, False
 
-        elif action_id != target_id:
-            print(f'Done {action["action"]} {action_id}')
-            success, done = True, False
-
-        else:
-            print(f'Done {action["action"]} {action_id}')
-            success, done = True, True
-
-        return success, done
+        print(done_msg)
+        return True, done
   
 # Sungsu's help functions
     def close(self):
@@ -848,7 +888,7 @@ class RobotEnvUI:
         dz = pos[2] - target_zone[2]
         return dx < 0.15 and dy < 0.15 and dz > -0.05 and dz < 0.25
 
-    def run_owg_episode(self, target_name: str, base_path: str, max_actions: int = MAX_ACTIONS_PER_SCENE):  
+    def run_episode(self, target_name: str, base_path: str, max_actions: int = MAX_ACTIONS_PER_SCENE):  
         # error handler
         if not isinstance(base_path, str) or len(base_path.strip()) == 0:
             raise ValueError("base_path must be a non-empty string")
@@ -871,11 +911,15 @@ class RobotEnvUI:
         self.env.camera.start_recording(vid_path)
 
         # actual query
-        # call OWG Policy to predict next action
+        # call Policy to predict next action
         status = "fail"
         fail_reason = None
         steps = 0
 
+        # load policy
+        if self.policy is None:
+            self.load_policy()
+        
         try:
             # ground-truth target id (from the simulator scene)
             target_name_prompt = target_name.replace("_", " ")
@@ -889,6 +933,7 @@ class RobotEnvUI:
         
             while steps < max_actions:
                 grounding_path = os.path.join(viz_dir, f"step_{steps}_grounding.png")
+                cropping_path  = os.path.join(viz_dir, f"step_{steps}_cropping_box.png")
                 grasp_path     = os.path.join(viz_dir, f"step_{steps}_grasp_ranking.png")
 
                 self.env.reset_robot()
@@ -901,26 +946,29 @@ class RobotEnvUI:
                     print("✓✓ TARGET IN BASKET! Task completed.")
                     break
                 
-                # Sungsu: use SAM3 instead of GT masks
-                if self.sam3_segmentator is None:
-                    raise RuntimeError("sam3_segmentator is not loaded. Assign it before running OWG-SAM.")
-                        
-                sam_results = self.sam3_segmentator.predict(obs["image"], half=False)
-                obs["masks"] = sam_results["sam_masks"]
+                if self.policy_type == "owg":
+                    # Sungsu: use SAM3 instead of GT masks
+                    sam_results = self.sam3_segmentator.predict(obs["image"], half=False)
+                    obs["masks"] = sam_results["sam_masks"]
 
-                if obs["masks"] is None or len(obs["masks"]) == 0:
-                    fail_reason = "No valid masks."
-                    break
+                    if obs["masks"] is None or len(obs["masks"]) == 0:
+                        fail_reason = "No valid masks."
+                        break
 
-                grasps, grasp_rects = self.setup_sam_grasps(obs)
+                    grasps, grasp_rects = self.setup_sam_grasps(obs)
 
-                # save a dict for all predicted grasps for policy grasp ranking
-                if self.grasp_rank_3d:
-                    all_grasps = grasps
-                else:
-                    all_grasps = grasp_rects
+                    # save a dict for all predicted grasps for policy grasp ranking
+                    if self.grasp_rank_3d:
+                        all_grasps = grasps
+                    else:
+                        all_grasps = grasp_rects
 
-                action = self.policy.predict(obs, target_name_prompt, all_grasps, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
+                    action = self.policy.predict(obs, target_name_prompt, all_grasps, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
+                
+                elif self.policy_type == "thinkgrasp":
+                    grasps = None
+                    action = self.policy.predict(obs, target_name_prompt, save_cropping_path=cropping_path, save_grounding_path=grounding_path, save_grasp_path=grasp_path)
+                
                 steps += 1
 
                 if action['action'] == 'fail':

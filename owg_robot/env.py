@@ -15,6 +15,7 @@ from numpy.lib.npyio import save
 from PIL import Image
 from typing import *
 from pprint import pprint
+from scipy.spatial.transform import Rotation as R  
 
 from .camera import Camera
 from .robot import setup_sisbot
@@ -110,6 +111,7 @@ class Environment:
                                       gripper_type)
         self.gripper_type = gripper_type
         self.finger_length = finger_length
+        self.ee_tip_z_offset = 0.195
 
         # define environment
         # Always use DIRECT mode — PyBullet's GUI requires an X server and
@@ -391,6 +393,29 @@ class Environment:
         self.gripper_open_limit = (0.0, 0.1)
         self.ee_position_limit = ((-0.8, 0.8), (-0.8, 0.8), (0.785, 1.4))
         self.reset_robot()
+        # self.setup_ik_limits() # not used for original CLARO
+
+    def setup_ik_limits(self):
+        """Builds IK limit arrays for the combined URDF based on original ThinkGrasp parameters"""
+        self.ik_lower_limits = []
+        self.ik_upper_limits = []
+        self.ik_joint_ranges = []
+        self.ik_rest_poses = []
+        
+        # Read default limits for all movable joints (including the gripper)
+        for i in range(p.getNumJoints(self.robot_id)):
+            info = p.getJointInfo(self.robot_id, i)
+            if info[2] != p.JOINT_FIXED:
+                self.ik_lower_limits.append(info[8])
+                self.ik_upper_limits.append(info[9])
+                self.ik_joint_ranges.append(info[9] - info[8] if info[9] > info[8] else 1.0)
+                self.ik_rest_poses.append(0.0)
+
+        # Override the first 6 joints (the UR5 arm)
+        self.ik_lower_limits[:6] = [-6.283, -6.283, -3.141, -6.283, -6.283, -6.283]
+        self.ik_upper_limits[:6] = [6.283, 6.283, 3.141, 6.283, 6.283, 6.283]
+        self.ik_joint_ranges[:6] = [12.566, 12.566, 6.282, 12.566, 12.566, 12.566]
+        self.ik_rest_poses[:6] = np.array([0, -0.5, 0.5, -0.5, -0.5, 0]) * np.pi
 
     @staticmethod
     def get_transform_matrix(x, y, z, rot):
@@ -1297,7 +1322,7 @@ class Environment:
 
     def move_ee(self,
                 action,
-                max_step=300,
+                max_step=500,       # SUNGSU: increase steps
                 check_collision_config=None,
                 custom_velocity=None,
                 try_close_gripper=False,
@@ -1438,7 +1463,7 @@ class Environment:
             # If no suitable placement points are found, return an empty list
             return []
 
-    def grasp(self,
+    def grasp_4dof(self,
               pos: tuple,
               roll: float,
               gripper_opening_length: float,
@@ -1500,7 +1525,96 @@ class Environment:
             self.dummy_simulation_steps(10)
 
         return succes_grasp, grasped_obj_id
+    
+    def grasp_6dof(self, pose, speed=0.005, debug=False, vis=False):
+        """
+        Executes the 'over' waypoint and 'straight_move' approach/retreat 
+        without any success/abort checks. It will run the full sequence.
+        Includes the 40-step simulation wait after closing the gripper.
+        """
+        succes_grasp = False
 
+        # 6-DoF Pose Math
+        pose = np.array(pose, dtype=np.float32)
+        rot = pose[-4:]
+        pos = pose[:3]
+        pos[2] = max(pos[2] - 0.02, self.Z_TABLE_TOP + 0.02)    # post collision check
+
+        transform = np.eye(4)
+        transform[:3, :3] = R.from_quat(rot).as_matrix()
+        transform[:3, 3] = pos
+
+        ee_tip_transform = np.array([[0, 0, -1, 0],
+                                    [0, 1, 0, 0],
+                                    [1, 0, 0, -self.ee_tip_z_offset],
+                                    [0, 0, 0, 1]])
+        ee_transform = transform @ ee_tip_transform
+
+        # Calculate pos and over
+        pos = (ee_transform[:3, 3]).T
+        
+        over = np.array((pos[0], pos[1], pos[2] + 0.2))
+        rot = R.from_matrix(ee_transform[:3, :3]).as_quat()
+        # rot = self.choose_symmetric_grasp(rot)    # not used
+
+        # 1. Open Gripper
+        self.move_gripper(0.1)
+
+        # 2. Move to 'over' waypoint
+        self.move_ee((over[0], over[1], over[2], rot))
+
+        # 3. Approach (straight_move down)
+        self.move_ee((pos[0], pos[1], pos[2], rot))
+
+        # 4. Close Gripper
+        self.auto_close_gripper(check_contact=True)
+
+        # 40-step wait to let PyBullet physics constraints settle
+        for _ in range(40):
+            self.step_simulation()
+            
+        # 5. Retreat (straight_move up)
+        self.move_ee((over[0], over[1], over[2], rot))
+        
+        # 40-step wait to let PyBullet physics constraints settle
+        for _ in range(40):
+            self.step_simulation()
+
+        # 6. Check Success
+        grasped_ids = self.check_grasped_id()
+        grasped_obj_id = None
+
+        if len(grasped_ids) == 1:
+            grasped_obj_id = grasped_ids[0]
+            succes_grasp = True
+
+        return succes_grasp, grasped_obj_id, rot
+
+    def choose_symmetric_grasp(self, quat):     # Not used
+        quat = np.asarray(quat, dtype=np.float64)
+        quat = quat / np.linalg.norm(quat)
+
+        _, current_quat = self.get_ee_pos()
+
+        R_current = R.from_quat(current_quat).as_matrix()
+        R_base = R.from_quat(quat).as_matrix()
+        R_flip = R_base @ R.from_euler("x", np.pi).as_matrix()
+
+        tool_z_current = R_current[:, 2]
+
+        rotvec_base = R.from_matrix(R_base @ R_current.T).as_rotvec()
+        rotvec_flip = R.from_matrix(R_flip @ R_current.T).as_rotvec()
+
+        outward_base = float(np.dot(rotvec_base, tool_z_current))
+        outward_flip = float(np.dot(rotvec_flip, tool_z_current))
+
+        if outward_base <= outward_flip:
+            print("\nUsing Original")
+            return R.from_matrix(R_base).as_quat()
+
+        print("\nUsing Flipped")
+        return R.from_matrix(R_flip).as_quat()
+ 
     # ── GraspGen 6-DOF friction constants (see GraspGen_TUNING.MD) ──
     _GG_FINGER_LAT_FRIC  = 2.0
     _GG_FINGER_SPIN_FRIC = 0.5
@@ -1638,7 +1752,7 @@ class Environment:
                                                 lineIDs=LID)
                 self.dummy_simulation_steps(10)
 
-            success_grasp, grasped_obj_id = self.grasp((x, y, z), yaw,
+            success_grasp, grasped_obj_id = self.grasp_4dof((x, y, z), yaw,
                                             opening_len, obj_height)
 
             if success_grasp and grasped_obj_id is not None:
@@ -1658,7 +1772,7 @@ class Environment:
 
         return success_grasp, grasped_obj_id, None
 
-    def put_grasps_in_tray(self,
+    def put_grasps_in_tray_4dof(self,
                         grasps: list,
                         debug: bool = False,
                         vis: bool = False,
@@ -1702,6 +1816,66 @@ class Environment:
 
         return success_grasp, success_target
 
+    def put_grasps_in_tray_6dof(self, poses, debug: bool = False, vis: bool = False):
+        """
+        Method to execute a 6DoF grasp and place the grasped object in the tray location.
+        """
+        succes_grasp, succes_target = False, False
+        grasped_obj_id = None
+        grasp_orn = None
+
+        poses = list(poses)
+        max_attempts = self.N_GRASP_ATTEMPTS
+        poses = poses[:max_attempts]
+
+        for j, candidate_pose in enumerate(poses, start=1):
+            if j > 1:
+                self.reset_robot()
+                self.dummy_simulation_steps(10)
+            
+            print(f"Grasp: {candidate_pose}")
+            succes_grasp, grasped_obj_id, grasp_orn = self.grasp_6dof(candidate_pose)
+
+            if succes_grasp and grasped_obj_id is not None:
+                break
+
+            print(f"Grasp attempt {j}/{max_attempts} failed.")
+
+        if not succes_grasp and len(poses) < max_attempts:
+            print(f"[Grasp] No more 6DoF grasps available "
+                  f"({len(poses)}/{max_attempts} attempts used).")
+
+        if not succes_grasp or grasped_obj_id is None:
+            print("[Grasp] Grasping failed. Exiting.")
+            return False, False
+
+        # SUNGSU: move object to target zone while keeping the 6DoF grasp orientation.
+        tz = self.TARGET_ZONE_POS
+        y_drop = tz[2] + 0.25
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        # Fixed orientation: not used
+        # self.move_ee([tz[0], tz[1], 1.25, y_orn])
+        # self.move_ee([tz[0], tz[1], y_drop, y_orn])
+        # self.move_gripper(0.085)
+        # self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, y_orn])
+
+        # Grasped orientation
+        self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, grasp_orn])
+        self.move_ee([tz[0], tz[1], y_drop, grasp_orn])
+        self.move_gripper(0.085)
+        self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, grasp_orn])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        # Check if the object made it into the tray's bounding box
+        if self.check_target_reached(grasped_obj_id):
+            succes_target = True
+
+        return succes_grasp, succes_target
+
     def pick_obj_by_id(self,
                        obj_id: int,
                        vis: bool = False,
@@ -1729,7 +1903,7 @@ class Environment:
                                                 lineIDs=LID)
                 self.dummy_simulation_steps(10)
 
-            succes_grasp, grasped_obj_id = self.grasp((x, y, z), yaw,
+            succes_grasp, grasped_obj_id = self.grasp_4dof((x, y, z), yaw,
                                                       opening_len, obj_height)
             if succes_grasp:
                 #assert grasped_obj_id == obj_id, f'Grasped wrong object {self.obj_names[self.obj_ids.index(grasped_obj_id)]}'

@@ -10,6 +10,22 @@ All arguments remain the same as the default usage. To run OWG, set the method a
 python python demo_parallel.py --method owg --n_episodes 50 --clutter_level low --seed 42 --lighting_mode easy
 ```
 
+## How to download dependencies for ThinkGrasp
+1. make sure CUDA is 12.1
+2. install dependencies
+pip install git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44 --no-build-isolation
+pip install git+https://github.com/facebookresearch/segment-anything.git@dca509fe793f601edb92606367a655c15ac00fdf
+pip install open3d_plus
+
+3. install PointNet2
+SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True pip install graspnetAPI==1.2.10
+cd third_party/graspnet/pointnet2
+python setup.py install
+cd ../knn
+python setup.py install
+cd ../../..
+pip install "supervision==0.22.0"
+pip install numpy==1.23.5
 
 ## Problem Setup
 
