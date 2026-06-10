@@ -1779,7 +1779,7 @@ class Environment:
             # Boost friction for the object closest to this 4DoF grasp pose
             candidate_obj_id = self.get_closest_obj_id_to_grasp((x, y, z))
             if candidate_obj_id is not None:
-                self.boost_friction_for_graspgen(candidate_obj_id)
+                self.boost_friction(candidate_obj_id)
             else:
                 print("[Grasp] Warning: no object found for friction boost.")
 
