@@ -582,7 +582,7 @@ class Environment:
             if self._motion_step_counter % self._motion_record_interval == 0:
                 self._capture_motion_frame()
         if self.vis:
-            self.camera.capture_frame()
+            # self.camera.capture_frame()
             if self.debug:
                 if self.eef_debug_lineID is not None:
                     p.removeUserDebugItem(self.eef_debug_lineID)
@@ -1538,7 +1538,7 @@ class Environment:
         pose = np.array(pose, dtype=np.float32)
         rot = pose[-4:]
         pos = pose[:3]
-        pos[2] = max(pos[2] - 0.02, self.Z_TABLE_TOP + 0.02)    # post collision check
+        pos[2] = max(pos[2] + 0.025, self.Z_TABLE_TOP + 0.025)    # post collision check
 
         transform = np.eye(4)
         transform[:3, :3] = R.from_quat(rot).as_matrix()
