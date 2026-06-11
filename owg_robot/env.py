@@ -582,7 +582,7 @@ class Environment:
             if self._motion_step_counter % self._motion_record_interval == 0:
                 self._capture_motion_frame()
         if self.vis:
-            # self.camera.capture_frame()
+            self.camera.capture_frame()
             if self.debug:
                 if self.eef_debug_lineID is not None:
                     p.removeUserDebugItem(self.eef_debug_lineID)
