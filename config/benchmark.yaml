@@ -114,3 +114,16 @@ owg:
 
   # Whether to visualize grounding/grasp overlays (saved to episode dir).
   vis: true
+
+
+# =============================================================================
+# THINKGRASP-SPECIFIC SETTINGS — Only loaded when --method thinkgrasp
+# =============================================================================
+
+thinkgrasp:
+  # VLM model name for ThinkGrasp's scene analysis and action selection.
+  # Uses OpenAI API (requires OPENAI_API_KEY in .env).
+  model_name: 'gpt-5.4'
+
+  # Whether to visualize grounding/grasp overlays (saved to episode dir).
+  vis: true

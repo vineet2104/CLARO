@@ -35,6 +35,12 @@ if os.path.exists(_env_path):
                 _key, _val = _line.split("=", 1)
                 os.environ.setdefault(_key.strip(), _val.strip())
 
+# Patch deprecated numpy aliases (needed by graspnetAPI)
+import numpy as _np
+for _attr in ('float', 'int', 'bool', 'complex', 'object', 'str'):
+    if not hasattr(_np, _attr):
+        setattr(_np, _attr, getattr(__builtins__, _attr, None) or eval(_attr))
+
 # Add the grconvnet and langsam folder to the system path so internal imports work
 base_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(base_dir)
@@ -158,9 +164,31 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
 def run_episode_owg(demo, target_name, target_obj_id, base_path,
                     args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using OWG baseline."""
-    record = demo.run_owg_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
+    record = demo.run_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
 
     # Normalize output fields to match demo_new.py summary format.
+    return {
+        "status": record.get("status"),
+        "task_success": record.get("status") == "success",
+        "target_name": record.get("target_name", target_name),
+        "total_vlm_steps": record.get("steps", 0),
+        "manipulation_actions": record.get("steps", 0),
+        "grasp_attempts": record.get("steps", 0),
+        "grasp_successes": 1 if record.get("status") == "success" else 0,
+        "push_attempts": 0,
+        "push_successes": 0,
+        "objects_removed": [],
+        "action_history": [],
+        "fail_reason": record.get("fail_reason"),
+        **record,
+    }
+
+
+def run_episode_thinkgrasp(demo, target_name, target_obj_id, base_path,
+                           args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using ThinkGrasp baseline."""
+    record = demo.run_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
+
     return {
         "status": record.get("status"),
         "task_success": record.get("status") == "success",
@@ -196,6 +224,7 @@ def create_environment(cfg, args, scene_obj_names, scene_obj_folders,
         basket_wall_height=0.12,
         use_planes=bool(args.use_planes),
         two_pass_spawn=clutter_two_pass,
+        policy_type=args.method,
     )
     return demo
 
@@ -267,7 +296,7 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg"],
+                   choices=["claro", "owg", "thinkgrasp"],
                    help="Method to run. 'claro' = CLARO-Agent.")
 
     # Episode config
@@ -455,6 +484,29 @@ def main():
             "sam_model": sam_model,
         }
 
+    elif args.method == "thinkgrasp":
+        import ray
+        import torch
+        from third_party.langsam.langsam_actor import LangSAM
+        from thinkgrasp.grasp_detetor import Graspnet
+
+        graspnet_model = Graspnet()
+
+        if not ray.is_initialized():
+            # Each worker subprocess gets its own Ray instance.
+            # Use fractional GPU so multiple parallel workers can share.
+            ray.init(num_gpus=0.5, ignore_reinit_error=True, log_to_driver=False)
+
+        use_gpu = torch.cuda.is_available()
+        actor_options = {"num_gpus": 0.3 if use_gpu else 0}
+        langsam_model = LangSAM.options(**actor_options).remote(use_gpu=use_gpu)
+        print("ThinkGrasp models loaded.\n")
+
+        models_dict = {
+            "langsam_model": langsam_model,
+            "graspnet_model": graspnet_model,
+        }
+
     # ── Create output directory ──
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.output_dir:
@@ -556,6 +608,22 @@ def main():
                 if models_dict.get("sam_model"):
                     demo.sam3_segmentator = models_dict["sam_model"]
 
+                if models_dict.get("langsam_model"):
+                    demo.langsam_model = models_dict["langsam_model"]
+
+                if models_dict.get("graspnet_model"):
+                    demo.graspnet_model = models_dict["graspnet_model"]
+
+                # Load policy for OWG/ThinkGrasp
+                if args.method in ("owg", "thinkgrasp"):
+                    if args.method == "thinkgrasp":
+                        # Use benchmark config model_name, or CLI override
+                        _tg_model = BENCHMARK_CFG.get("thinkgrasp", {}).get("model_name", "gpt-5.4")
+                        if args.model_name != DEFAULT_MODEL:
+                            _tg_model = args.model_name
+                        demo._thinkgrasp_model_name = _tg_model
+                    demo.load_policy()
+
                 # Override OWG policy model_name from benchmark config / CLI
                 if args.method == "owg" and hasattr(demo, "policy"):
                     _owg_model = args.model_name
@@ -655,6 +723,12 @@ def main():
                     
                         elif args.method == "owg":
                             record = run_episode_owg(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "thinkgrasp":
+                            record = run_episode_thinkgrasp(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)

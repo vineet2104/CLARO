@@ -1,0 +1,112 @@
+CLARO IMPROVEMENTS - CHANGELOG
+================================
+
+Three changes implemented per docs/CLARO_IMPROVEMENTS.md
+
+
+================================================================================
+CHANGE 1: Only grasp calls count toward the 10-action budget
+================================================================================
+
+File: claro/agent.py
+
+  DELETED the budget-exhaustion check from _handle_push():
+
+        if self.actions_taken >= self.max_actions:
+            self.budget_rejections += 1
+            self.action_history.append({
+                "step_number": self.total_steps,
+                "tool": "push",
+                "reasoning": reasoning,
+                "success": False,
+                "note": "Budget exhausted.",
+            })
+            self.last_tool = "push"
+            done = self.budget_rejections >= MAX_BUDGET_REJECTIONS
+            return {"tool": "push", "success": False, "done": done,
+                    "reason": "Budget exhausted, VLM kept requesting actions." if done else None,
+                    "action_record": self.action_history[-1]}
+
+  DELETED the actions_taken increment from _handle_push():
+
+        self.actions_taken += 1    <-- removed
+
+  (self.push_attempts += 1 is kept for tracking, but does not affect budget)
+
+  UPDATED max_total_steps to allow more VLM steps since pushes are free:
+
+        BEFORE: max_total_steps = max_actions * 3 + 5
+        AFTER:  max_total_steps = max_actions * 5 + 10
+
+  UPDATED success check to trigger after pushes too:
+
+        BEFORE: if agent.actions_taken > 0:
+        AFTER:  if agent.actions_taken > 0 or agent.push_attempts > 0:
+
+  UPDATED termination messages:
+
+        BEFORE: "Manipulation budget exhausted without grasping target."
+        AFTER:  "Grasp budget exhausted without grasping target."
+
+        BEFORE: "Budget exhausted, VLM kept requesting actions."
+        AFTER:  "Grasp budget exhausted, VLM kept requesting actions."
+
+File: claro/prompts.py
+
+  UPDATED step info shown to VLM each turn:
+
+        BEFORE: "Step {step} | Budget: {remaining_budget} of {max_actions} manipulation actions left (perception is free)"
+        AFTER:  "Step {step} | Grasp budget: {remaining_budget} of {max_actions} grasp_and_remove calls left (pushes and perception are free)"
+
+  UPDATED budget warning:
+
+        BEFORE: "BUDGET EXHAUSTED — grasp_and_remove and push are no longer available..."
+        AFTER:  "GRASP BUDGET EXHAUSTED — all 10 grasp_and_remove calls have been used. No more grasps are available."
+
+
+================================================================================
+CHANGE 2: System prompt encourages grasp_and_remove for obstacle removal
+================================================================================
+
+File: prompts/system_prompt.txt
+
+  CHANGED push tool description:
+
+        BEFORE: "- Counts against the manipulation budget."
+        AFTER:  "- Pushes are FREE — they do NOT count against the grasp budget."
+
+  REPLACED the old one-liner budget note with a new BUDGET section:
+
+        BEFORE:
+            Perception is FREE (no budget cost). Only grasp_and_remove and push consume the manipulation budget.
+
+        AFTER:
+            == BUDGET ==
+            - Perception (perceive_scene, perceive_find_object) is FREE — no cost.
+            - Push is FREE — no cost. Use pushes liberally to declutter.
+            - Only grasp_and_remove calls consume the budget. You have a maximum of 10 grasp attempts per episode.
+            - Plan wisely: you need sufficient grasp attempts remaining once the target is finally exposed. Do not waste all grasps on obstructors if pushes would work.
+
+  ADDED obstacle-removal guidance to Strategy section item 3:
+
+        ADDED:
+            - **grasp_and_remove is an effective obstacle-removal strategy**: picking up and discarding an obstructor into the basket fully clears it from the scene. This is often faster than multiple pushes when the obstructor is directly on top of the target.
+            - Pushes are free and reliable for lateral clearing, but cannot lift an object off the target.
+
+  REPLACED Strategy item 5:
+
+        BEFORE:
+            5. **Be efficient** — you have a limited manipulation budget. Plan your moves carefully.
+
+        AFTER:
+            5. **Budget management** — you have 10 grasp attempts total. Use grasp_and_remove for obstacle removal when it is clearly the best option (object directly on top, easy to grasp), but reserve enough grasps for the target itself (you may need 2-3 attempts on a difficult target). Pushes are unlimited — prefer them for lateral decluttering.
+
+
+================================================================================
+CHANGE 3: Reduce grasp confidence threshold from 0.80 to 0.65
+================================================================================
+
+File: tools.py (line 2019)
+
+        BEFORE: _MIN_GRASP_CONF     = 0.80      # skip grasps below this confidence
+        AFTER:  _MIN_GRASP_CONF     = 0.65      # skip grasps below this confidence

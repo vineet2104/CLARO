@@ -15,6 +15,7 @@ from numpy.lib.npyio import save
 from PIL import Image
 from typing import *
 from pprint import pprint
+from scipy.spatial.transform import Rotation as R
 
 from .camera import Camera
 from .robot import setup_sisbot
@@ -110,6 +111,7 @@ class Environment:
                                       gripper_type)
         self.gripper_type = gripper_type
         self.finger_length = finger_length
+        self.ee_tip_z_offset = 0.195
 
         # define environment
         # Always use DIRECT mode — PyBullet's GUI requires an X server and
@@ -391,6 +393,27 @@ class Environment:
         self.gripper_open_limit = (0.0, 0.1)
         self.ee_position_limit = ((-0.8, 0.8), (-0.8, 0.8), (0.785, 1.4))
         self.reset_robot()
+
+    def setup_ik_limits(self):
+        """Builds IK limit arrays for the combined URDF (used by ThinkGrasp 6-DOF)."""
+        self.ik_lower_limits = []
+        self.ik_upper_limits = []
+        self.ik_joint_ranges = []
+        self.ik_rest_poses = []
+
+        for i in range(p.getNumJoints(self.robot_id)):
+            info = p.getJointInfo(self.robot_id, i)
+            if info[2] != p.JOINT_FIXED:
+                self.ik_lower_limits.append(info[8])
+                self.ik_upper_limits.append(info[9])
+                self.ik_joint_ranges.append(info[9] - info[8] if info[9] > info[8] else 1.0)
+                self.ik_rest_poses.append(0.0)
+
+        # Override the first 6 joints (the UR5 arm)
+        self.ik_lower_limits[:6] = [-6.283, -6.283, -3.141, -6.283, -6.283, -6.283]
+        self.ik_upper_limits[:6] = [6.283, 6.283, 3.141, 6.283, 6.283, 6.283]
+        self.ik_joint_ranges[:6] = [12.566, 12.566, 6.282, 12.566, 12.566, 12.566]
+        self.ik_rest_poses[:6] = np.array([0, -0.5, 0.5, -0.5, -0.5, 0]) * np.pi
 
     @staticmethod
     def get_transform_matrix(x, y, z, rot):
@@ -1297,7 +1320,7 @@ class Environment:
 
     def move_ee(self,
                 action,
-                max_step=300,
+                max_step=500,
                 check_collision_config=None,
                 custom_velocity=None,
                 try_close_gripper=False,
@@ -1438,7 +1461,7 @@ class Environment:
             # If no suitable placement points are found, return an empty list
             return []
 
-    def grasp(self,
+    def grasp_4dof(self,
               pos: tuple,
               roll: float,
               gripper_opening_length: float,
@@ -1500,6 +1523,9 @@ class Environment:
             self.dummy_simulation_steps(10)
 
         return succes_grasp, grasped_obj_id
+
+    # Backward-compatible alias
+    grasp = grasp_4dof
 
     # ── GraspGen 6-DOF friction constants (see GraspGen_TUNING.MD) ──
     _GG_FINGER_LAT_FRIC  = 2.0
@@ -1638,7 +1664,7 @@ class Environment:
                                                 lineIDs=LID)
                 self.dummy_simulation_steps(10)
 
-            success_grasp, grasped_obj_id = self.grasp((x, y, z), yaw,
+            success_grasp, grasped_obj_id = self.grasp_4dof((x, y, z), yaw,
                                             opening_len, obj_height)
 
             if success_grasp and grasped_obj_id is not None:
@@ -1729,7 +1755,7 @@ class Environment:
                                                 lineIDs=LID)
                 self.dummy_simulation_steps(10)
 
-            succes_grasp, grasped_obj_id = self.grasp((x, y, z), yaw,
+            succes_grasp, grasped_obj_id = self.grasp_4dof((x, y, z), yaw,
                                                       opening_len, obj_height)
             if succes_grasp:
                 #assert grasped_obj_id == obj_id, f'Grasped wrong object {self.obj_names[self.obj_ids.index(grasped_obj_id)]}'
@@ -1993,3 +2019,553 @@ class Environment:
             if out_x or out_y or out_z:
                 print(f"Removing object {obj_id} (out of bounds at {pos}).")
                 self.remove_obj(obj_id)
+
+    def grasp_6dof(self, pose, speed=0.005, debug=False, vis=False):
+        """
+        Executes the 'over' waypoint and 'straight_move' approach/retreat 
+        without any success/abort checks. It will run the full sequence.
+        Includes the 40-step simulation wait after closing the gripper.
+        """
+        succes_grasp = False
+
+        # 6-DoF Pose Math
+        pose = np.array(pose, dtype=np.float32)
+        rot = pose[-4:]
+        pos = pose[:3]
+        pos[2] = max(pos[2] + 0.025, self.Z_TABLE_TOP + 0.025)    # post collision check
+
+        transform = np.eye(4)
+        transform[:3, :3] = R.from_quat(rot).as_matrix()
+        transform[:3, 3] = pos
+
+        ee_tip_transform = np.array([[0, 0, -1, 0],
+                                    [0, 1, 0, 0],
+                                    [1, 0, 0, -self.ee_tip_z_offset],
+                                    [0, 0, 0, 1]])
+        ee_transform = transform @ ee_tip_transform
+
+        # Calculate pos and over
+        pos = (ee_transform[:3, 3]).T
+        
+        over = np.array((pos[0], pos[1], pos[2] + 0.2))
+        rot = R.from_matrix(ee_transform[:3, :3]).as_quat()
+        # rot = self.choose_symmetric_grasp(rot)    # not used
+
+        # 1. Open Gripper
+        self.move_gripper(0.1)
+
+        # 2. Move to 'over' waypoint
+        self.move_ee((over[0], over[1], over[2], rot))
+
+        # 3. Approach (straight_move down)
+        self.move_ee((pos[0], pos[1], pos[2], rot))
+
+        # 4. Close Gripper
+        self.auto_close_gripper(check_contact=True)
+
+        # 40-step wait to let PyBullet physics constraints settle
+        for _ in range(40):
+            self.step_simulation()
+            
+        # 5. Retreat (straight_move up)
+        self.move_ee((over[0], over[1], over[2], rot))
+        
+        # 40-step wait to let PyBullet physics constraints settle
+        for _ in range(40):
+            self.step_simulation()
+
+        # 6. Check Success
+        grasped_ids = self.check_grasped_id()
+        grasped_obj_id = None
+
+        if len(grasped_ids) == 1:
+            grasped_obj_id = grasped_ids[0]
+            succes_grasp = True
+
+        return succes_grasp, grasped_obj_id, rot
+
+    def choose_symmetric_grasp(self, quat):     # Not used
+        quat = np.asarray(quat, dtype=np.float64)
+        quat = quat / np.linalg.norm(quat)
+
+        _, current_quat = self.get_ee_pos()
+
+        R_current = R.from_quat(current_quat).as_matrix()
+        R_base = R.from_quat(quat).as_matrix()
+        R_flip = R_base @ R.from_euler("x", np.pi).as_matrix()
+
+        tool_z_current = R_current[:, 2]
+
+        rotvec_base = R.from_matrix(R_base @ R_current.T).as_rotvec()
+        rotvec_flip = R.from_matrix(R_flip @ R_current.T).as_rotvec()
+
+        outward_base = float(np.dot(rotvec_base, tool_z_current))
+        outward_flip = float(np.dot(rotvec_flip, tool_z_current))
+
+        if outward_base <= outward_flip:
+            print("\nUsing Original")
+            return R.from_matrix(R_base).as_quat()
+
+        print("\nUsing Flipped")
+        return R.from_matrix(R_flip).as_quat()
+ 
+    # ── GraspGen 6-DOF friction constants (see GraspGen_TUNING.MD) ──
+    _GG_FINGER_LAT_FRIC  = 2.0
+    _GG_FINGER_SPIN_FRIC = 0.5
+    _GG_FINGER_ROLL_FRIC = 0.01
+    _GG_OBJ_LAT_FRIC     = 1.5
+    _GG_OBJ_SPIN_FRIC    = 0.3
+    _GG_OBJ_ROLL_FRIC    = 0.01
+
+    def boost_friction(self, obj_id: int):
+        """Increase finger-pad and object friction for GraspGen grasps.
+
+        Called once per scene before any 6-DOF grasp attempts.
+        """
+        for pad in ('left_inner_finger_pad_joint',
+                    'right_inner_finger_pad_joint'):
+            link_id = self.joints[pad].id
+            p.changeDynamics(self.robot_id, link_id,
+                             lateralFriction=self._GG_FINGER_LAT_FRIC,
+                             spinningFriction=self._GG_FINGER_SPIN_FRIC,
+                             rollingFriction=self._GG_FINGER_ROLL_FRIC)
+        p.changeDynamics(obj_id, -1,
+                         lateralFriction=self._GG_OBJ_LAT_FRIC,
+                         spinningFriction=self._GG_OBJ_SPIN_FRIC,
+                         rollingFriction=self._GG_OBJ_ROLL_FRIC)
+
+    def get_closest_obj_id_to_grasp(self, grasp_xyz):
+        """
+        Choose the closest object ID to a grasp position.
+        Uses live PyBullet object positions because objects may move after attempts.
+        """
+        if len(self.obj_ids) == 0:
+            return None
+
+        grasp_xyz = np.asarray(grasp_xyz, dtype=np.float32)
+
+        best_obj_id = None
+        best_dist = float("inf")
+
+        for obj_id in self.obj_ids:
+            obj_pos, _ = p.getBasePositionAndOrientation(obj_id)
+
+            # Use XY distance. Z differs between grasp point and object base/center.
+            dist = np.linalg.norm(np.asarray(obj_pos[:2]) - grasp_xyz[:2])
+
+            if dist < best_dist:
+                best_dist = dist
+                best_obj_id = obj_id
+
+        if self.debug and best_obj_id is not None:
+            try:
+                obj_name = self.obj_names[self.obj_ids.index(best_obj_id)]
+            except Exception:
+                obj_name = "unknown"
+            print(f"[Grasp] Closest object for friction boost: "
+                f"id={best_obj_id}, name={obj_name}, xy_dist={best_dist:.3f}m")
+
+        return best_obj_id
+
+    def put_grasps_in_tray_4dof(self,
+                        grasps: list,
+                        debug: bool = False,
+                        vis: bool = False,
+                        grasp_indices: Optional[List[int]] = None):
+        """
+        Pick using a provided grasp list and place the actually grasped object into the tray.
+        """
+        success_grasp, success_target = False, False
+
+        # pick object by grasp
+        success_grasp, grasped_obj_id, grasp = self.pick_obj_by_grasps(
+            grasps, vis=vis, grasp_indices=grasp_indices)
+
+        if not success_grasp or grasped_obj_id is None or grasp is None:
+            print("[Grasp] Grasping failed. Exiting.")
+            return False, False
+
+        # Move object to target zone
+        x, y, z, yaw, opening_len, obj_height = grasp
+        z_offset = self.calc_z_offset(opening_len)
+        y_drop = self.TARGET_ZONE_POS[2] + z_offset + obj_height + 0.15
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        #self.move_arm_away()
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], 1.25, y_orn])
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], y_drop, y_orn])
+        self.move_gripper(0.085)
+        self.move_ee([
+            self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1],
+            self.GRIPPER_MOVING_HEIGHT, y_orn
+        ])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        if self.check_target_reached(grasped_obj_id):
+            success_target = True
+
+        return success_grasp, success_target
+
+    def put_grasps_in_tray_6dof(self, poses, debug: bool = False, vis: bool = False):
+        """
+        Method to execute a 6DoF grasp and place the grasped object in the tray location.
+        """
+        succes_grasp, succes_target = False, False
+        grasped_obj_id = None
+        grasp_orn = None
+
+        poses = list(poses)
+        max_attempts = self.N_GRASP_ATTEMPTS
+        poses = poses[:max_attempts]
+
+        for j, candidate_pose in enumerate(poses, start=1):
+            if j > 1:
+                self.reset_robot()
+                self.dummy_simulation_steps(10)
+
+            # Choose candidate object from grasp pose and boost friction before grasp
+            candidate_obj_id = self.get_closest_obj_id_to_grasp(candidate_pose[:3])
+            if candidate_obj_id is not None:
+                self.boost_friction(candidate_obj_id)
+            else:
+                print("[Grasp] Warning: no object found for friction boost.")
+
+            print(f"Grasp: {candidate_pose}")
+            succes_grasp, grasped_obj_id, grasp_orn = self.grasp_6dof(candidate_pose)
+
+            if succes_grasp and grasped_obj_id is not None:
+                break
+
+            print(f"Grasp attempt {j}/{max_attempts} failed.")
+
+        if not succes_grasp and len(poses) < max_attempts:
+            print(f"[Grasp] No more 6DoF grasps available "
+                  f"({len(poses)}/{max_attempts} attempts used).")
+
+        if not succes_grasp or grasped_obj_id is None:
+            print("[Grasp] Grasping failed. Exiting.")
+            return False, False
+
+        # SUNGSU: move object to target zone while keeping the 6DoF grasp orientation.
+        tz = self.TARGET_ZONE_POS
+        y_drop = tz[2] + 0.25
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        # Fixed orientation: not used
+        # self.move_ee([tz[0], tz[1], 1.25, y_orn])
+        # self.move_ee([tz[0], tz[1], y_drop, y_orn])
+        # self.move_gripper(0.085)
+        # self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, y_orn])
+
+        # Grasped orientation
+        self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, grasp_orn])
+        self.move_ee([tz[0], tz[1], y_drop, grasp_orn])
+        self.move_gripper(0.085)
+        self.move_ee([tz[0], tz[1], self.GRIPPER_MOVING_HEIGHT, grasp_orn])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        # Check if the object made it into the tray's bounding box
+        if self.check_target_reached(grasped_obj_id):
+            succes_target = True
+
+        return succes_grasp, succes_target
+
+    def pick_obj_by_id(self,
+                       obj_id: int,
+                       vis: bool = False,
+                       grasp_indices: Optional[List[int]] = None):
+        """
+        Pick object by its state id, potentially with ranked grasp indices 
+        """
+        succes_grasp, grasped_obj_id = False, None
+        idx = self.obj_ids.index(obj_id)
+        grasps = self.obj_grasps[idx]
+        assert grasps is not None, "First have to set grasps with env.set_obj_grasps()"
+        if grasp_indices is not None:
+            # re-ranking grasps
+            grasps = [grasps[i] for i in grasp_indices]
+        LID = []
+        for j, g in enumerate(grasps, start=1):
+            x, y, z, yaw, opening_len, obj_height = g
+
+            if vis:
+                if len(LID) > 0:
+                    self.remove_drawing(LID)
+                    LID = []
+                LID = self.draw_predicted_grasp(g,
+                                                color=[0, 1, 0],
+                                                lineIDs=LID)
+                self.dummy_simulation_steps(10)
+
+            succes_grasp, grasped_obj_id = self.grasp_4dof((x, y, z), yaw,
+                                                      opening_len, obj_height)
+            if succes_grasp:
+                #assert grasped_obj_id == obj_id, f'Grasped wrong object {self.obj_names[self.obj_ids.index(grasped_obj_id)]}'
+                if grasped_obj_id != obj_id:
+                    print(
+                        f'Grasped wrong object {self.obj_names[self.obj_ids.index(grasped_obj_id)]}'
+                    )
+                    return False, obj_id, g
+                if vis:
+                    self.remove_drawing(LID)
+                return True, obj_id, g
+
+            if j == self.N_GRASP_ATTEMPTS:
+                print(f'Exceeded {self.N_GRASP_ATTEMPTS} grasping attempts.s')
+                return False, obj_id, None
+
+            print('Grasping failed. Retrying...')
+
+        if vis:
+            self.remove_drawing(LID)
+            self.dummy_simulation_steps(10)
+
+        return succes_grasp, grasped_obj_id, None
+
+    def place(self, target_loc: list, grasp: list, vis: bool = False):
+        """
+        Method to place object in exact location
+        """
+        try:
+            grasped_obj_id = self.check_grasped_id()[0]
+        except:
+            print('No object currently in gripper. Exitting.')
+            return False
+
+        x, y, z, yaw, opening_len, obj_height = grasp
+        # Move object to target location
+        z_offset = self.calc_z_offset(opening_len)
+        #y_drop = min(1.0, target_loc[2]) + z_offset + obj_height + 0.15
+        y_final = min(1.0, target_loc[2]) + obj_height + z_offset
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        #self.move_arm_away()
+        # self.move_ee([target_loc[0],
+        #              target_loc[1], 1.25, y_orn])
+        # self.move_ee([target_loc[0],
+        #              target_loc[1], y_drop, y_orn])
+        self.move_ee([target_loc[0], target_loc[1], y_final, y_orn])
+        self.move_gripper(0.085)
+        self.move_ee(
+            [target_loc[0], target_loc[1], self.GRIPPER_MOVING_HEIGHT, y_orn])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        succes_target = False
+        if self.check_target_loc_reached(grasped_obj_id, target_loc):
+            succes_target = True
+            #self.remove_obj(grasped_obj_id)
+
+        return succes_target
+
+    def put_obj_in_loc(self,
+                       obj_id: int,
+                       target_loc: str,
+                       vis: bool = False,
+                       grasp_indices: Optional[List[int]] = None):
+        """
+        Method to pick object by id and place it in target location
+        """
+        succes_grasp, succes_target = False, False
+
+        # pick object by id
+        succes_grasp, grasped_obj_id, grasp = self.pick_obj_by_id(
+            obj_id, vis=vis, grasp_indices=grasp_indices)
+
+        if not succes_grasp:
+            print('Grasping failed. Exitting')
+            return False, False
+
+        # Check if target is table region
+        if isinstance(target_loc, str):
+            assert target_loc in self.TARGET_LOCATIONS.keys(
+            ), f'unknown location {target_loc}'
+            target_loc = self.TARGET_LOCATIONS[target_loc]
+
+        succes_target = self.place(target_loc, grasp, vis=vis)
+
+        return succes_grasp, succes_target
+
+    def check_target_loc_reached(self, obj_id, pos):
+        if obj_id is None:
+            print('Asking to check unknown object')
+            return False
+        (x, y, z), orn = p.getBasePositionAndOrientation(obj_id)
+        if abs(pos[0] - x) < 0.1 and abs(pos[1] - y) < 0.1:
+            return True
+        else:
+            return False
+
+    def put_obj_in_tray(self,
+                        obj_id: int,
+                        debug: bool = False,
+                        vis: bool = False,
+                        grasp_indices: Optional[List[int]] = None):
+        """
+        Method to pick object by id and place it in tray location
+        """
+        succes_grasp, succes_target = False, False
+
+        # pick object by id
+        succes_grasp, grasped_obj_id, grasp = self.pick_obj_by_id(
+            obj_id, vis=vis, grasp_indices=grasp_indices)
+
+        if not succes_grasp:
+            print('Grasping failed. Exitting')
+            return False, False
+
+        # Move object to target zone
+        x, y, z, yaw, opening_len, obj_height = grasp
+        z_offset = self.calc_z_offset(opening_len)
+        y_drop = self.TARGET_ZONE_POS[2] + z_offset + obj_height + 0.15
+        y_orn = p.getQuaternionFromEuler([-np.pi * 0.25, np.pi / 2, 0.0])
+
+        #self.move_arm_away()
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], 1.25, y_orn])
+        self.move_ee(
+            [self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1], y_drop, y_orn])
+        self.move_gripper(0.085)
+        self.move_ee([
+            self.TARGET_ZONE_POS[0], self.TARGET_ZONE_POS[1],
+            self.GRIPPER_MOVING_HEIGHT, y_orn
+        ])
+
+        # Wait then check if object is in target zone
+        for _ in range(20):
+            self.step_simulation()
+
+        if self.check_target_reached(grasped_obj_id):
+            succes_target = True
+            #self.remove_obj(grasped_obj_id)
+
+        return succes_grasp, succes_target
+
+    def put_obj_in_free_space(self,
+                              obj_id: int,
+                              debug: bool = False,
+                              vis: bool = False,
+                              grasp_indices: Optional[List[int]] = None):
+        """
+        Method to pick object by id and place it in a free table location
+        """
+        target_pos_candidates = self.get_placement_points(obj_id)
+        #target_pos_candidates = np.asarray(list(self.TARGET_LOCATIONS.values()))
+        # select second closest point from object pos
+        obj_pos = np.asarray(self.get_obj_pos(obj_id))
+        chosen_idx = np.argsort(
+            np.linalg.norm(target_pos_candidates - obj_pos, axis=1))[1]
+        #chosen_idx = np.argmin(np.linalg.norm(target_pos_candidates - obj_pos, axis=1))
+        target_pos = target_pos_candidates[chosen_idx]
+        return self.put_obj_in_loc(obj_id,
+                                   target_pos,
+                                   grasp_indices=grasp_indices,
+                                   vis=vis)
+
+    def close(self):
+        p.disconnect(self.physicsClient)
+
+    def dummy_simulation_steps(self, n):
+        for _ in range(n):
+            p.stepSimulation()
+
+    @staticmethod
+    def draw_predicted_grasp(grasps, color=[0, 0, 1], lineIDs=[]):
+        x, y, z, yaw, opening_len, obj_height = grasps
+
+        gripper_size = opening_len + 0.02
+        finger_size = 0.075
+        # lineIDs = []
+        lineIDs.append(
+            p.addUserDebugLine([x, y, z], [x, y, z + 0.15], color,
+                               lineWidth=6))
+
+        lineIDs.append(
+            p.addUserDebugLine([
+                x - gripper_size * math.sin(yaw),
+                y - gripper_size * math.cos(yaw), z
+            ], [
+                x + gripper_size * math.sin(yaw),
+                y + gripper_size * math.cos(yaw), z
+            ],
+                               color,
+                               lineWidth=6))
+
+        lineIDs.append(
+            p.addUserDebugLine([
+                x - gripper_size * math.sin(yaw),
+                y - gripper_size * math.cos(yaw), z
+            ], [
+                x - gripper_size * math.sin(yaw),
+                y - gripper_size * math.cos(yaw), z - finger_size
+            ],
+                               color,
+                               lineWidth=6))
+        lineIDs.append(
+            p.addUserDebugLine([
+                x + gripper_size * math.sin(yaw),
+                y + gripper_size * math.cos(yaw), z
+            ], [
+                x + gripper_size * math.sin(yaw),
+                y + gripper_size * math.cos(yaw), z - finger_size
+            ],
+                               color,
+                               lineWidth=6))
+
+        return lineIDs
+
+    @staticmethod
+    def remove_drawing(lineIDs):
+        for line in lineIDs:
+            p.removeUserDebugItem(line)
+
+# Sungsu's help function
+    def remove_out_of_bounds_objs(self, width=0.8, z_min=None):
+        """
+        Remove objects outside ROI or below table height.
+
+        When a basket is active, uses the basket interior (with a small margin)
+        as the ROI.  Otherwise uses a square of side ``width`` centered at
+        ``self.obj_init_pos``.
+        """
+        if self.use_basket and hasattr(self, '_basket_bounds'):
+            bb = self._basket_bounds
+            # Allow a small margin outside the basket walls for objects
+            # that are resting against a wall but protruding slightly
+            margin = 0.05
+            x_lo = bb["cx"] - bb["half_x"] - margin
+            x_hi = bb["cx"] + bb["half_x"] + margin
+            y_lo = bb["cy"] - bb["half_y"] - margin
+            y_hi = bb["cy"] + bb["half_y"] + margin
+        else:
+            half_w = width / 2.0
+            center_x, center_y = self.obj_init_pos[0], self.obj_init_pos[1]
+            x_lo = center_x - half_w
+            x_hi = center_x + half_w
+            y_lo = center_y - half_w
+            y_hi = center_y + half_w
+
+        if z_min is None:
+            z_min = self.Z_TABLE_TOP - 0.2  # slightly below table
+
+        for obj_id in list(self.obj_ids):
+            pos = self.get_obj_pos(obj_id)
+            x, y, z = pos
+
+            out_x = not (x_lo <= x <= x_hi)
+            out_y = not (y_lo <= y <= y_hi)
+            out_z = z < z_min
+
+            if out_x or out_y or out_z:
+                print(f"Removing object {obj_id} (out of bounds at {pos}).")
+
