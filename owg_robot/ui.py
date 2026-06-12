@@ -77,8 +77,6 @@ class RobotEnvUI:
         self.asset_path = asset_path
         self._two_pass_spawn = two_pass_spawn
         self.policy_type = str(policy_type).lower()
-        if self.policy_type not in ("claro", "owg", "thinkgrasp"):
-            raise ValueError(f"Unsupported policy_type={policy_type}.")
         self.policy = None
 
         # init env

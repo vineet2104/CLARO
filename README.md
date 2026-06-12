@@ -12,6 +12,9 @@ python python demo_parallel.py --method owg --n_episodes 50 --clutter_level low 
 
 ## How to download dependencies for ThinkGrasp
 1. make sure CUDA is 12.1
+export CUDA_HOME=$(dirname $(dirname $(which nvcc)))
+export PATH=$CUDA_HOME/bin:$PATH
+export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$LD_LIBRARY_PATH
 2. install dependencies
 pip install git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44 --no-build-isolation
 pip install git+https://github.com/facebookresearch/segment-anything.git@dca509fe793f601edb92606367a655c15ac00fdf
@@ -26,6 +29,31 @@ python setup.py install
 cd ../../..
 pip install "supervision==0.22.0"
 pip install numpy==1.23.5
+
+## GraspMAS
+1. api-key is added to directory
+2. returns multiple grasps instead of single grasp.
+3. Make less reject for observer:
+a. target match to accept visually similar objects
+4. A lot of times reject occluded scenes.
+5. Use grasp of -theta + 90 to convert mix of sin and cos in graspmas.
+6. SAM3 is integrated.
+7. Depth is used from obs["depth"]
+
+Installation
+1. Make sure CUDA is 12.1
+2. install detectron
+cd graspmas/third_party/detectron2
+ pip install -e . --no-build-isolation
+ cd ../../..
+3. install dependencies
+pip install git+https://github.com/openai/CLIP.git
+pip install gdown
+4. test installation
+python main_simple.py --image-path --query
+EXAMPLE: python main_simple.py --image-path /data/sungsu/open-vocab-grasping/CLARO-Robot/rollouts/10ep_owg_20260604_012437/worker_0/ep_000_grasp_canned_corn/ep_000_grasp_canned_corn_image.png --query "grasp shoes"
+5. you should have weights
+/data/sungsu/open-vocab-grasping/CLARO-Robot/graspmas/weights
 
 ## Problem Setup
 

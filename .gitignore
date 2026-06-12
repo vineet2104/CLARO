@@ -22,6 +22,7 @@ __pycache__/
 
 # ─── Environment / secrets ─────────────────────────────────────────
 .env
+*.key
 
 # ─── Large binary assets (track with LFS or exclude) ──────────────
 owg_robot/assets/unified_objects/
@@ -34,6 +35,7 @@ third_party/grconvnet/
 checkpoints/
 blender-5.1.0-linux-x64/
 blender-5.1.0-linux-x64.tar.xz
+graspmas/weights/
 
 # ─── Build artifacts ──────────────────────────────────────────────
 _torch_ext_cache/

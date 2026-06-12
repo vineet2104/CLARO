@@ -130,7 +130,7 @@ def prepare_prompt(
 #     return set_user_prompt
 
 
-def compose_payload(images: List[np.ndarray], prompt: str, system_prompt: str, detail: str, temperature: float, max_tokens: int, n: int, model_name: str = "gpt-4o", return_logprobs: bool = False, in_context_examples: List[dict] = None, seed: Optional[int] = None, disable_thinking: bool = False) -> dict:
+def compose_payload(images: List[np.ndarray], prompt: str, system_prompt: str, detail: str, temperature: float, max_tokens: int, n: int, model_name: str = "gpt-5.4", return_logprobs: bool = False, in_context_examples: List[dict] = None, seed: Optional[int] = None, disable_thinking: bool = False) -> dict:
     # Prepare system message
     system_msg = {
                 "role": "system",
@@ -173,7 +173,7 @@ def compose_payload(images: List[np.ndarray], prompt: str, system_prompt: str, d
     return payload
 
 
-def request_gpt(images: Union[np.ndarray, List[np.ndarray]], prompt: str, system_prompt: str, detail: str = "auto", temp: float = 0.0, n_tokens: int = 8192, n: int = 1, return_logprobs: bool = False, in_context_examples: List[dict] = None, model_name: str = "gpt-4o", seed: Optional[int] = None, disable_thinking: bool = False) -> str:
+def request_gpt(images: Union[np.ndarray, List[np.ndarray]], prompt: str, system_prompt: str, detail: str = "auto", temp: float = 0.0, n_tokens: int = 8192, n: int = 1, return_logprobs: bool = False, in_context_examples: List[dict] = None, model_name: str = "gpt-5.4", seed: Optional[int] = None, disable_thinking: bool = False) -> str:
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {openai_api_key}"
