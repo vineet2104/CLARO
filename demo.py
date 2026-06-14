@@ -494,12 +494,14 @@ def main():
 
         if not ray.is_initialized():
             # Each worker subprocess gets its own Ray instance.
-            # Use fractional GPU so multiple parallel workers can share.
-            ray.init(num_gpus=0.5, ignore_reinit_error=True, log_to_driver=False)
+            # num_gpus must be integer for ray.init; fractional alloc goes on actor.
+            ray.init(num_gpus=1, ignore_reinit_error=True, log_to_driver=False)
 
         use_gpu = torch.cuda.is_available()
         actor_options = {"num_gpus": 0.3 if use_gpu else 0}
-        langsam_model = LangSAM.options(**actor_options).remote(use_gpu=use_gpu)
+        _sam_ckpt = os.path.expanduser("~/.cache/torch/hub/checkpoints/sam_vit_h_4b8939.pth")
+        langsam_model = LangSAM.options(**actor_options).remote(
+            sam_type="vit_h", ckpt_path=_sam_ckpt, use_gpu=use_gpu)
         print("ThinkGrasp models loaded.\n")
 
         models_dict = {
