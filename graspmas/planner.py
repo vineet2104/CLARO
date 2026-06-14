@@ -29,7 +29,7 @@ class Planner:
         ]
                 
         response = await self.llm.client.chat.completions.create(
-            model="gpt-5.4",
+            model=self.model_name,
             messages=input_message_planner,
             temperature=0.8,
             top_p=0.9,

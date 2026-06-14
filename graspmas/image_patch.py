@@ -83,10 +83,17 @@ blip_model = Blip2ForConditionalGeneration.from_pretrained(
 ).to(device)
 
 ## OpenAI API
-api_file = os.path.join(PROJECT_ROOT, "api.key")
-with open(api_file) as f:
-    api_key = f.readline().splitlines()
-OPENAI_CLIENT = OpenAI(api_key=api_key[0]) # , base_url="https://api.deepseek.com"
+_api_file = os.path.join(PROJECT_ROOT, "api.key")
+if os.path.isfile(_api_file):
+    with open(_api_file) as f:
+        _api_key = f.readline().strip()
+else:
+    _api_key = os.environ.get("OPENAI_API_KEY", "")
+if not _api_key:
+    raise RuntimeError(
+        f"No API key: '{_api_file}' not found and OPENAI_API_KEY not set."
+    )
+OPENAI_CLIENT = OpenAI(api_key=_api_key)
 EMBEDDING_MODEL = "text-embedding-ada-002"
 
 ## MiDAS model
