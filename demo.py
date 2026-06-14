@@ -206,6 +206,25 @@ def run_episode_thinkgrasp(demo, target_name, target_obj_id, base_path,
     }
 
 
+def run_episode_graspmas(demo, target_name, target_obj_id, base_path,
+                         args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using GraspMAS baseline."""
+    from graspmas.agent import run_graspmas_episode
+
+    return run_graspmas_episode(
+        demo=demo,
+        target_name=target_name,
+        target_obj_id=target_obj_id,
+        base_path=base_path,
+        api_file=args.graspmas_api_file,
+        max_round=args.graspmas_max_round,
+        max_actions=args.max_actions,
+        verbose=bool(args.verbose),
+        log_file=log_file,
+        check_success_fn=check_target_in_basket,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Environment setup
 # ---------------------------------------------------------------------------
@@ -296,8 +315,8 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp"],
-                   help="Method to run. 'claro' = CLARO-Agent.")
+                   choices=["claro", "owg", "thinkgrasp", "graspmas"],
+                   help="Method to run.")
 
     # Episode config
     p.add_argument("--n_episodes", type=int, default=50)
@@ -345,6 +364,10 @@ def parse_args():
     p.add_argument("--worker_id", type=int, default=None)
     p.add_argument("--save_blend_anim", type=int, default=0)
     p.add_argument("--max_eps_per_subprocess", type=int, default=0)
+
+    # GraspMAS config
+    p.add_argument("--graspmas_api_file", type=str, default="api.key")
+    p.add_argument("--graspmas_max_round", type=int, default=5)
 
     return p.parse_args()
 
@@ -731,6 +754,12 @@ def main():
 
                         elif args.method == "thinkgrasp":
                             record = run_episode_thinkgrasp(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "graspmas":
+                            record = run_episode_graspmas(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)

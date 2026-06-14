@@ -127,3 +127,19 @@ thinkgrasp:
 
   # Whether to visualize grounding/grasp overlays (saved to episode dir).
   vis: true
+
+
+# =============================================================================
+# GRASPMAS-SPECIFIC SETTINGS — Only loaded when --method graspmas
+# =============================================================================
+
+graspmas:
+  # API key file for GraspMAS VLM calls (relative to repo root).
+  api_file: 'api.key'
+
+  # Maximum VLM reasoning rounds per action step.
+  max_round: 5
+
+  # VLM model name used by GraspMAS multi-agent system.
+  # Uses OpenAI API (requires OPENAI_API_KEY in .env).
+  model_name: 'gpt-5.4'

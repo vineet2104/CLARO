@@ -72,3 +72,6 @@ hooks/
 info/
 refs/
 analyze_grasp_move_ee_jsonl.py
+
+# GraspMAS weights (large files, not tracked)
+graspmas/weights/*.pth

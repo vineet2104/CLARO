@@ -187,7 +187,7 @@ python demo_parallel.py \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--method` | `claro`/`owg` | Which method to run |
+| `--method` | `claro`/`owg`/`thinkgrasp`/`graspmas` | Which method to run |
 | `--n_episodes` | 50 | Total episodes |
 | `--clutter_level` | `high` | `low`/`medium`/`high` spawn preset |
 | `--lighting_mode` | `easy` | `easy`/`hard` |
@@ -241,6 +241,36 @@ Adjust the threshold with `--occlusion_threshold 0.55`.
 ### Reproducibility
 
 Same `--seed` produces identical scenes, object selections, and spawn configurations. Episode seeds are deterministic: `episode_seed = base_seed + 1000 * episode_index`.
+
+---
+
+## Integrated Baselines
+
+| Method | Flag | Grasping | VLM | Description |
+|--------|------|----------|-----|-------------|
+| CLARO | `--method claro` | 6-DOF GraspGen | Gemini | Our agentic method with perception + action tools |
+| OWG | `--method owg` | 4-DOF GR-ConvNet | GPT | Open-World Grasping with SAM-based grounding |
+| ThinkGrasp | `--method thinkgrasp` | 6-DOF GraspNet | GPT | Scene reasoning + targeted grasping |
+| GraspMAS | `--method graspmas` | 6-DOF RAGT | GPT | Multi-agent system (observer/planner/coder) |
+
+### GraspMAS Setup
+
+GraspMAS requires additional dependencies:
+
+```bash
+pip install detectron2  # or: pip install 'git+https://github.com/facebookresearch/detectron2.git'
+pip install shapely timm clip  # or: pip install 'git+https://github.com/openai/CLIP.git'
+```
+
+Model weights (place in `graspmas/weights/`):
+- `swinbase_part_0a0000.pth` — VLPart SwinBase backbone
+- `RAGT-3-3.pth` — RAGT grasp transformer
+
+Contact vineet2104@github for access to the detectron2 fork and model weights.
+
+GraspMAS-specific flags:
+- `--graspmas_api_file` — Path to API key file (default: `api.key`)
+- `--graspmas_max_round` — Max VLM reasoning rounds per step (default: 5)
 
 ---
 

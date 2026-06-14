@@ -45,6 +45,8 @@ export DISPLAY=:100
 | GraspGen | `checkpoints/graspgen/graspgen_robotiq_2f_140.yml` + weights | Custom |
 | RoboRefer | Downloaded on first use | `Zhoues/RoboRefer-8B-SFT` |
 | Molmo | Downloaded on first use | `allenai/Molmo-7B-D-0924` |
+| VLPart (GraspMAS) | `graspmas/weights/swinbase_part_0a0000.pth` | Contact vineet |
+| RAGT (GraspMAS) | `graspmas/weights/RAGT-3-3.pth` | Contact vineet |
 
 ### API Keys
 
@@ -77,15 +79,22 @@ demo_parallel.py
   └── spawns N × demo.py workers (subprocess)
         └── demo.py loads config/benchmark.yaml (shared settings)
               └── sets up environment (RobotEnvUI)
-                    └── calls run_episode_claro() or run_episode_owg()
+                    └── dispatches by --method:
                           ├── claro: ClaroAgent.step() loop
                           │     ├── calls VLM (claro/models.py)
                           │     ├── dispatches perception (claro/perception.py)
                           │     └── dispatches actions (claro/actions.py)
-                          └── owg: RobotEnvUI.run_owg_episode()
-                                ├── SAM3 grounding + GR-ConvNet grasps
-                                ├── VLM planning (pick/remove decisions)
-                                └── grasp execution via env.put_grasps_in_tray()
+                          ├── owg: RobotEnvUI.run_episode()
+                          │     ├── SAM3 grounding + GR-ConvNet grasps
+                          │     ├── VLM planning (pick/remove decisions)
+                          │     └── grasp execution via env.put_grasps_in_tray()
+                          ├── thinkgrasp: RobotEnvUI.run_episode()
+                          │     ├── LangSAM grounding + GraspNet 6-DOF
+                          │     └── VLM scene reasoning + targeted grasping
+                          └── graspmas: run_graspmas_episode()
+                                ├── VLPart detection + SAM segmentation
+                                ├── Multi-agent VLM (observer/planner/coder)
+                                └── RAGT grasp transformer for 6-DOF grasps
 ```
 
 ### Configuration
