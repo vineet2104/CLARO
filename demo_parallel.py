@@ -291,7 +291,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="CLARO parallel orchestrator")
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp", "graspmas"],
+                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
                    help="Method to run across workers.")
     p.add_argument("--n_workers", type=int, default=4)
     p.add_argument("--n_gpus", type=int, default=1)

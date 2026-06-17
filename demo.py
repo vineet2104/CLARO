@@ -225,6 +225,27 @@ def run_episode_graspmas(demo, target_name, target_obj_id, base_path,
     )
 
 
+def run_episode_unograsp(demo, target_name, target_obj_id, base_path,
+                         args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using UnoGrasp baseline."""
+    from unograsp.agent import run_unograsp_episode
+
+    return run_unograsp_episode(
+        demo=demo,
+        target_name=target_name,
+        target_obj_id=target_obj_id,
+        base_path=base_path,
+        unograsp_model=models_dict["unograsp_model"],
+        sam_model=models_dict["sam_model"],
+        graspnet_model=models_dict["graspnet_model"],
+        max_actions=args.max_actions,
+        n_grasp_attempts=BENCHMARK_CFG.get("shared", {}).get("n_grasp_attempts", 2),
+        verbose=bool(args.verbose),
+        log_file=log_file,
+        check_success_fn=check_target_in_basket,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Environment setup
 # ---------------------------------------------------------------------------
@@ -315,7 +336,7 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp", "graspmas"],
+                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
                    help="Method to run.")
 
     # Episode config
@@ -529,6 +550,29 @@ def main():
 
         models_dict = {
             "langsam_model": langsam_model,
+            "graspnet_model": graspnet_model,
+        }
+
+    elif args.method == "unograsp":
+        import torch
+        from unograsp.model import UnoGraspModel
+        from thinkgrasp.grasp_detetor import Graspnet
+        from tools import load_sam3_model
+
+        _uno_cfg = BENCHMARK_CFG.get("unograsp", {})
+        _model_path = _uno_cfg.get(
+            "model_path",
+            "checkpoints/unograsp/UnoGrasp-Ratio-RL-IoU-nlp-small"
+        )
+
+        unograsp_model = UnoGraspModel(model_path=_model_path)
+        sam_model = load_sam3_model()
+        graspnet_model = Graspnet()
+        print("UnoGrasp models loaded (VLM + SAM3 + GraspNet).\n")
+
+        models_dict = {
+            "unograsp_model": unograsp_model,
+            "sam_model": sam_model,
             "graspnet_model": graspnet_model,
         }
 
@@ -760,6 +804,12 @@ def main():
 
                         elif args.method == "graspmas":
                             record = run_episode_graspmas(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "unograsp":
+                            record = run_episode_unograsp(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)

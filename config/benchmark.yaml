@@ -143,3 +143,15 @@ graspmas:
   # VLM model name used by GraspMAS multi-agent system.
   # Uses OpenAI API (requires OPENAI_API_KEY in .env).
   model_name: 'gpt-5.4'
+
+
+# =============================================================================
+# UNOGRASP-SPECIFIC SETTINGS — Only loaded when --method unograsp
+# =============================================================================
+
+unograsp:
+  # Path to finetuned Qwen2.5-VL checkpoint for NLP obstruction reasoning.
+  model_path: 'checkpoints/unograsp/UnoGrasp-Ratio-RL-IoU-nlp-small'
+
+  # Maximum new tokens for VLM generation.
+  max_new_tokens: 1500

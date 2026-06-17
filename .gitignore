@@ -12,6 +12,9 @@ scratch/
 MEMORY.md
 SYSTEM.md
 
+UnoGrasp/
+api.key
+
 # ─── Python ────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
@@ -75,3 +78,6 @@ analyze_grasp_move_ee_jsonl.py
 
 # GraspMAS weights (large files, not tracked)
 graspmas/weights/*.pth
+
+# UnoGrasp checkpoint (large, downloaded from HuggingFace)
+checkpoints/unograsp/
