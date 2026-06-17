@@ -163,9 +163,11 @@ def run_unograsp_episode(
                 print(f"  [Grasp] Executing {len(poses_robot)} candidates...")
 
             grasp_attempts += len(poses_robot)
+            demo.env.set_recording_motion(True)
             success_grasp, success_target = demo.env.put_grasps_in_tray_6dof(
                 poses_robot, debug=False, vis=False
             )
+            demo.env.set_recording_motion(False)
 
             if success_grasp:
                 grasp_successes += 1
@@ -213,9 +215,9 @@ def run_unograsp_episode(
         try:
             renderer = getattr(demo.env.camera, "_blender_renderer", None)
             if renderer is not None:
+                renderer.load_robot_into_scene(demo.env.physicsClient)
                 motion_log = demo.env.get_motion_log()
                 if motion_log:
-                    renderer.load_robot_into_scene(demo.env.physicsClient)
                     renderer.insert_keyframes(motion_log, fps=30)
                 renderer.save_blend(blend_path)
                 demo.env.clear_motion_log()
