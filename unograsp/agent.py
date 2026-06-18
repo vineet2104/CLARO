@@ -58,14 +58,22 @@ def run_unograsp_episode(
         demo.env.reset_robot()
         demo.update()
 
-        for step_idx in range(max_actions):
+        # Budget tracks actual grasp executions (not perception failures).
+        # max_vlm_steps prevents infinite loops from repeated perception fails.
+        manipulation_actions = 0
+        max_vlm_steps = max_actions * 3  # generous cap for perception retries
+        consecutive_perception_fails = 0
+        _MAX_CONSEC_PERCEPTION_FAILS = 3  # stop if perception keeps failing
+
+        step_idx = 0
+        while manipulation_actions < max_actions and step_idx < max_vlm_steps:
             # ── Check success before acting ──
             if step_idx > 0:
                 task_success = _check_success(demo.env, target_obj_id, check_success_fn)
                 if task_success:
                     status = "success"
                     if verbose:
-                        print(f"  ✓✓ TARGET IN BASKET after {step_idx} actions!")
+                        print(f"  ✓✓ TARGET IN BASKET after {manipulation_actions} grasp actions!")
                     break
 
             # ── 1. Capture observation ──
@@ -75,7 +83,7 @@ def run_unograsp_episode(
 
             # ── 2. Query UnoGrasp ──
             if verbose:
-                print(f"\n  ── Step {step_idx+1}/{max_actions} ──")
+                print(f"\n  ── Step {step_idx+1} (grasps: {manipulation_actions}/{max_actions}) ──")
                 print(f"  [UnoGrasp] Querying for target: '{target_name}'")
 
             raw_output, points = unograsp_model.query(
@@ -101,6 +109,11 @@ def run_unograsp_episode(
                     "reason": "no points in output",
                     "raw_output": raw_output[:500],
                 })
+                consecutive_perception_fails += 1
+                if consecutive_perception_fails >= _MAX_CONSEC_PERCEPTION_FAILS:
+                    fail_reason = f"Perception failed {_MAX_CONSEC_PERCEPTION_FAILS} times consecutively."
+                    break
+                step_idx += 1
                 continue
 
             # Take the FIRST predicted point (top-most obstruction or target itself)
@@ -117,6 +130,11 @@ def run_unograsp_episode(
                     "step": step_idx, "action": "sam_fail",
                     "point": [px, py], "object": obj_name
                 })
+                consecutive_perception_fails += 1
+                if consecutive_perception_fails >= _MAX_CONSEC_PERCEPTION_FAILS:
+                    fail_reason = f"Perception failed {_MAX_CONSEC_PERCEPTION_FAILS} times consecutively."
+                    break
+                step_idx += 1
                 continue
 
             # Save SAM mask visualization
@@ -136,6 +154,11 @@ def run_unograsp_episode(
                     "step": step_idx, "action": "pc_fail",
                     "point": [px, py], "object": obj_name, "n_points": n_pts
                 })
+                consecutive_perception_fails += 1
+                if consecutive_perception_fails >= _MAX_CONSEC_PERCEPTION_FAILS:
+                    fail_reason = f"Perception failed {_MAX_CONSEC_PERCEPTION_FAILS} times consecutively."
+                    break
+                step_idx += 1
                 continue
 
             # ── 5. GraspNet 6-DOF grasps (in robot frame, same as ThinkGrasp) ──
@@ -153,7 +176,15 @@ def run_unograsp_episode(
                     "step": step_idx, "action": "grasp_gen_fail",
                     "point": [px, py], "object": obj_name
                 })
+                consecutive_perception_fails += 1
+                if consecutive_perception_fails >= _MAX_CONSEC_PERCEPTION_FAILS:
+                    fail_reason = f"Perception failed {_MAX_CONSEC_PERCEPTION_FAILS} times consecutively."
+                    break
+                step_idx += 1
                 continue
+
+            # ── Perception succeeded — reset consecutive fail counter ──
+            consecutive_perception_fails = 0
 
             # Limit to n_grasp_attempts candidates
             poses_robot = grasp_pose_set[:n_grasp_attempts]
@@ -163,6 +194,7 @@ def run_unograsp_episode(
                 print(f"  [Grasp] Executing {len(poses_robot)} candidates...")
 
             grasp_attempts += len(poses_robot)
+            manipulation_actions += 1
             demo.env.set_recording_motion(True)
             success_grasp, success_target = demo.env.put_grasps_in_tray_6dof(
                 poses_robot, debug=False, vis=False
@@ -190,6 +222,7 @@ def run_unograsp_episode(
             # Reset robot after grasp attempt
             demo.env.reset_robot()
             demo.update()
+            step_idx += 1
 
         # Final success check
         if status != "success":
@@ -198,7 +231,8 @@ def run_unograsp_episode(
                 status = "success"
                 fail_reason = None
             else:
-                fail_reason = fail_reason or "Target not in basket after budget exhausted."
+                if not fail_reason:
+                    fail_reason = "Target not in basket after budget exhausted."
 
     except Exception as e:
         import traceback
@@ -266,17 +300,34 @@ def _check_success(env, target_obj_id, check_success_fn):
 
 
 def _sam_segment(sam_model, rgb, px, py, verbose=True, label=""):
-    """Run SAM3 at a single point. Returns mask (H×W bool) or None."""
+    """Run SAM3 at a single point. Returns mask (H×W bool) or None.
+    
+    If the first attempt returns no mask, tries a small jitter grid around
+    the original point to handle slight localization errors.
+    """
     H, W = rgb.shape[:2]
     px = max(0, min(px, W - 1))
     py = max(0, min(py, H - 1))
-    try:
-        results = sam_model.predict(source=rgb, points=[[px, py]], labels=[1], verbose=False)
-        if results and results[0].masks is not None and len(results[0].masks.data) > 0:
-            return results[0].masks.data[0].bool().cpu().numpy()
-    except Exception as e:
-        if verbose:
-            print(f"  [SAM3] Error for '{label}' at ({px}, {py}): {e}")
+
+    # Try the original point first, then jittered offsets
+    offsets = [(0, 0), (-8, 0), (8, 0), (0, -8), (0, 8),
+               (-12, -12), (12, -12), (-12, 12), (12, 12)]
+    for dx, dy in offsets:
+        qx = max(0, min(px + dx, W - 1))
+        qy = max(0, min(py + dy, H - 1))
+        try:
+            results = sam_model.predict(source=rgb, points=[[qx, qy]], labels=[1], verbose=False)
+            if results and results[0].masks is not None and len(results[0].masks.data) > 0:
+                mask = results[0].masks.data[0].bool().cpu().numpy()
+                # Sanity: mask should cover a reasonable area (not entire image)
+                mask_ratio = mask.sum() / (H * W)
+                if 0.001 < mask_ratio < 0.5:
+                    if (dx, dy) != (0, 0) and verbose:
+                        print(f"  [SAM3] Succeeded with jitter ({dx},{dy}) → ({qx},{qy})")
+                    return mask
+        except Exception as e:
+            if verbose and (dx, dy) == (0, 0):
+                print(f"  [SAM3] Error for '{label}' at ({qx}, {qy}): {e}")
     return None
 
 
