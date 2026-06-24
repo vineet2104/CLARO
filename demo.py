@@ -144,6 +144,11 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
     """Run one episode using the CLARO agent."""
     from claro import run_claro_episode
 
+    # Ablation: gpt5 overrides model_name
+    _model = args.model_name
+    if getattr(args, "ablation", None) == "gpt5":
+        _model = "openai/openai/gpt-5.4"
+
     return run_claro_episode(
         demo=demo,
         target_name=target_name,
@@ -152,13 +157,15 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
         molmo_processor=models_dict.get("molmo_processor"),
         molmo_model=models_dict.get("molmo_model"),
         sam_model=models_dict["sam_model"],
-        graspgen_sampler=models_dict["graspgen_sampler"],
+        graspgen_sampler=models_dict.get("graspgen_sampler"),
+        graspnet_model=models_dict.get("graspnet_model"),
         max_actions=args.max_actions,
-        model_name=args.model_name,
+        model_name=_model,
         verbose=bool(args.verbose),
         log_file=log_file,
         initial_seg=initial_seg,
         check_success_fn=check_target_in_basket,
+        ablation=getattr(args, "ablation", None),
     )
 
 def run_episode_owg(demo, target_name, target_obj_id, base_path,
@@ -338,6 +345,9 @@ def parse_args():
     p.add_argument("--method", type=str, default="claro",
                    choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
                    help="Method to run.")
+    p.add_argument("--ablation", type=str, default=None,
+                   choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
+                   help="CLARO ablation mode. Only used with --method claro.")
 
     # Episode config
     p.add_argument("--n_episodes", type=int, default=50)
@@ -503,12 +513,20 @@ def main():
         print("Loading SAM3 model...")
         sam_model = load_sam3_model()
 
-        from grasp_gen.grasp_server import GraspGenSampler, load_grasp_cfg
-        print(f"Loading GraspGen from {args.graspgen_config}...")
-        _gg_cfg = load_grasp_cfg(args.graspgen_config)
-        graspgen_sampler = GraspGenSampler(_gg_cfg)
-        set_finger_offset(0.0)
-        set_num_pc_points(args.num_pc_points)
+        # Ablation: graspnet replaces GraspGen with GraspNet (same as ThinkGrasp)
+        graspgen_sampler = None
+        graspnet_model = None
+        if getattr(args, "ablation", None) == "graspnet":
+            from thinkgrasp.grasp_detetor import Graspnet
+            print("Loading GraspNet (ablation: graspnet)...")
+            graspnet_model = Graspnet()
+        else:
+            from grasp_gen.grasp_server import GraspGenSampler, load_grasp_cfg
+            print(f"Loading GraspGen from {args.graspgen_config}...")
+            _gg_cfg = load_grasp_cfg(args.graspgen_config)
+            graspgen_sampler = GraspGenSampler(_gg_cfg)
+            set_finger_offset(0.0)
+            set_num_pc_points(args.num_pc_points)
         print("All models loaded.\n")
 
         models_dict = {
@@ -516,6 +534,7 @@ def main():
             "molmo_model": molmo_model,
             "sam_model": sam_model,
             "graspgen_sampler": graspgen_sampler,
+            "graspnet_model": graspnet_model,
         }
 
     elif args.method == "owg":

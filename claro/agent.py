@@ -99,8 +99,10 @@ class ClaroAgent:
         molmo_model=None,
         sam_model=None,
         graspgen_sampler=None,
+        graspnet_model=None,
         verbose: bool = True,
         log_dir: str = None,
+        ablation: str = None,
     ):
         self.model_name = model_name
         self.target_name = target_name
@@ -109,11 +111,16 @@ class ClaroAgent:
         self.molmo_model = molmo_model
         self.sam_model = sam_model
         self.graspgen_sampler = graspgen_sampler
+        self.graspnet_model = graspnet_model
         self.verbose = verbose
         self.log_dir = log_dir
+        self.ablation = ablation  # one of: None, no_push, no_memory, no_feedback, graspnet, gpt5
 
-        # Load system prompt
-        self.system_prompt = load_system_prompt()
+        # Load system prompt (ablation: no_push uses alternate prompt)
+        if self.ablation == "no_push":
+            self.system_prompt = load_system_prompt("system_prompt_no_push.txt")
+        else:
+            self.system_prompt = load_system_prompt()
 
         # State
         self.conversation: List[dict] = []
@@ -211,9 +218,11 @@ class ClaroAgent:
                 kwargs["direction"] = last_action.get("direction", "?")
                 kwargs["distance_cm"] = last_action.get("distance_cm", "?")
 
-            result_block = format_tool_result(
-                tool_name, success, self.total_steps - 1, **kwargs)
-            user_parts.append(result_block)
+            # Ablation: no_feedback — skip tool result block
+            if self.ablation != "no_feedback":
+                result_block = format_tool_result(
+                    tool_name, success, self.total_steps - 1, **kwargs)
+                user_parts.append(result_block)
 
             # Remind of task
             user_parts.append(
@@ -249,7 +258,8 @@ class ClaroAgent:
             model_name=self.model_name,
             temperature=0.0,
             max_tokens=16384,
-            extra_messages=self.conversation if self.conversation else None,
+            extra_messages=(self.conversation if self.conversation else None)
+                          if self.ablation != "no_memory" else None,
         )
 
         # Update conversation
@@ -344,6 +354,17 @@ class ClaroAgent:
         elif tool == "grasp_and_remove":
             return self._handle_grasp(vlm_response, rgb, obs, demo)
         elif tool == "push":
+            if self.ablation == "no_push":
+                # Ablation: push tool disabled — treat as error
+                self.action_history.append({
+                    "step_number": self.total_steps,
+                    "tool": "push",
+                    "success": False,
+                    "note": "Push tool disabled (ablation: no_push).",
+                })
+                self.last_tool = "error"
+                return {"tool": "error", "success": False, "done": False,
+                        "reason": None, "action_record": self.action_history[-1]}
             return self._handle_push(vlm_response, rgb, obs, demo)
         elif tool == "error":
             self.action_history.append({
@@ -613,6 +634,18 @@ class ClaroAgent:
                     "done": False, "reason": None,
                     "action_record": self.action_history[-1]}
 
+        # ── Grounding accuracy log ──
+        _is_target_intended = any(
+            w in reasoning.lower()
+            for w in self.target_name.lower().split() if len(w) > 3
+        ) if reasoning else False
+        _grounding_match = (actual_obj_id == self._target_obj_id) if hasattr(self, '_target_obj_id') else None
+        print(f"  [GROUNDING] obj_id={actual_obj_id}, target_obj_id="
+              f"{getattr(self, '_target_obj_id', '?')}, "
+              f"match={_grounding_match}, "
+              f"target_intended={_is_target_intended}, "
+              f"name='{actual_obj_name}'")
+
         if self.verbose:
             print(f"  Grasping '{actual_obj_name}'...")
 
@@ -621,7 +654,12 @@ class ClaroAgent:
         grasp_success = False
         grasp_result = {}
 
-        if sam_mask is not None and self.graspgen_sampler is not None:
+        if sam_mask is not None and self.ablation == "graspnet" and self.graspnet_model is not None:
+            # Ablation: use GraspNet 6-DOF (same as ThinkGrasp/UnoGrasp pipeline)
+            grasp_result = self._execute_grasp_graspnet(
+                demo, sam_mask, actual_obj_id)
+            grasp_success = grasp_result.get("success", False)
+        elif sam_mask is not None and self.graspgen_sampler is not None:
             demo.env.set_recording_motion(True)
             grasp_result = execute_grasp_and_remove(
                 demo=demo,
@@ -867,6 +905,78 @@ class ClaroAgent:
                 "action_record": self.action_history[-1],
                 "needs_reset": True}
 
+    def _execute_grasp_graspnet(self, demo, sam_mask, obj_id):
+        """Execute grasp using GraspNet 6-DOF (ablation: graspnet).
+        
+        Uses the same pipeline as ThinkGrasp:
+        SAM mask → robot-frame point cloud → GraspNet → put_grasps_in_tray_6dof
+        """
+        import torch
+        import open3d as o3d
+        env = demo.env
+
+        # Get robot-frame point cloud (same as ThinkGrasp's obs['points'])
+        obs = env.get_obs(pointcloud=True)
+        rgb_img = obs['image']
+        cam_h, cam_w = rgb_img.shape[:2]
+        points_3d = np.asarray(obs['points'], dtype=np.float64).reshape(cam_h, cam_w, 3)
+        colors = np.asarray(rgb_img, dtype=np.float64) / 255.0
+
+        # Resize mask to match camera if needed
+        H, W = sam_mask.shape[:2]
+        if (H, W) != (cam_h, cam_w):
+            import cv2
+            mask_bool = cv2.resize(sam_mask.astype(np.uint8), (cam_w, cam_h),
+                                   interpolation=cv2.INTER_NEAREST).astype(bool)
+        else:
+            mask_bool = sam_mask.astype(bool) if sam_mask.dtype != bool else sam_mask
+
+        # Crop point cloud to mask (matching ThinkGrasp's crop_pointcloud style)
+        crop_points = points_3d[mask_bool]
+        crop_colors = colors[mask_bool]
+        crop_valid = np.isfinite(crop_points).all(axis=1)
+        crop_points = crop_points[crop_valid]
+        crop_colors = crop_colors[crop_valid]
+
+        if len(crop_points) < 50:
+            if self.verbose:
+                print(f"  [GraspNet] Too few points ({len(crop_points)})")
+            return {"success": False, "attempt_details": []}
+
+        pcd = o3d.geometry.PointCloud()
+        pcd.points = o3d.utility.Vector3dVector(
+            np.ascontiguousarray(crop_points, dtype=np.float64))
+        pcd.colors = o3d.utility.Vector3dVector(
+            np.ascontiguousarray(crop_colors, dtype=np.float64))
+
+        if self.verbose:
+            print(f"  [GraspNet] Computing grasps on {len(crop_points)} points...")
+
+        # Match ThinkGrasp: use torch.no_grad() for inference
+        with torch.no_grad():
+            grasp_pose_set, _, _ = self.graspnet_model.grasp_detection(pcd, None)
+
+        if not grasp_pose_set:
+            if self.verbose:
+                print("  [GraspNet] No grasps found.")
+            return {"success": False, "attempt_details": []}
+
+        # Use n_grasp_attempts (default 2) candidates — matches benchmark.yaml
+        _n_attempts = 2
+        poses_robot = grasp_pose_set[:_n_attempts]
+
+        if self.verbose:
+            print(f"  [GraspNet] {len(grasp_pose_set)} grasps, using top {len(poses_robot)}")
+            print(f"  [Grasp] Executing {len(poses_robot)} candidates...")
+
+        demo.env.set_recording_motion(True)
+        success_grasp, success_target = demo.env.put_grasps_in_tray_6dof(
+            poses=poses_robot, debug=False, vis=False
+        )
+        demo.env.set_recording_motion(False)
+
+        return {"success": bool(success_grasp), "attempt_details": []}
+
     def _invalidate_grounding(self):
         """Invalidate perception state after a manipulation action."""
         self.has_grounding = False
@@ -903,12 +1013,14 @@ def run_claro_episode(
     molmo_model,
     sam_model,
     graspgen_sampler=None,
+    graspnet_model=None,
     max_actions: int = MAX_ACTIONS_PER_SCENE,
     model_name: str = "gcp/google/gemini-3.1-pro-preview",
     verbose: bool = True,
     log_file=None,
     initial_seg=None,
     check_success_fn=None,
+    ablation: str = None,
 ) -> dict:
     """
     Run a full CLARO episode (convenience wrapper around ClaroAgent).
@@ -946,9 +1058,12 @@ def run_claro_episode(
         molmo_model=molmo_model,
         sam_model=sam_model,
         graspgen_sampler=graspgen_sampler,
+        graspnet_model=graspnet_model,
         verbose=verbose,
         log_dir=viz_dir,
+        ablation=ablation,
     )
+    agent._target_obj_id = target_obj_id  # for grounding accuracy logging
 
     # Save system prompt
     with open(os.path.join(viz_dir, "system_prompt.txt"), "w",

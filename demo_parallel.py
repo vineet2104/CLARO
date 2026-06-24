@@ -73,6 +73,8 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
         cmd.extend(["--clutter_level", args.clutter_level])
     cmd.extend(["--occlusion_threshold", str(args.occlusion_threshold)])
     cmd.extend(["--save_blend_anim", str(args.save_blend_anim)])
+    if args.ablation:
+        cmd.extend(["--ablation", args.ablation])
     cmd.extend([
         # Parallel-specific
         "--output_dir", worker_dir,
@@ -327,6 +329,9 @@ def parse_args():
                    help="Worker recycling limit (prevents PyBullet memory leak).")
     p.add_argument("--save_blend_anim", type=int, default=0, choices=[0, 1],
                    help="Save .blend animation files for offline rendering.")
+    p.add_argument("--ablation", type=str, default=None,
+                   choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
+                   help="CLARO ablation mode. Only used with --method claro.")
     p.add_argument("--output_dir", type=str, default=None)
     return p.parse_args()
 
