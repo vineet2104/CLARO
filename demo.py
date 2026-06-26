@@ -257,10 +257,10 @@ def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
                                args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using GraspGen-Naive baseline.
 
-    Strategy: Use the PyBullet segmentation buffer to identify all objects,
-    then attempt to grasp them one by one (random order) using GraspGen.
-    No VLM, no planning — just sequential grasping until the target ends
-    up in the basket or the budget is exhausted.
+    Strategy: For each visible object, run GraspGen on its point cloud.
+    Select the object whose best grasp has the highest confidence, then
+    execute that grasp. No VLM, no target awareness — just always pick
+    the most graspable object in the scene.
     """
     from tools import execute_grasp_and_remove
 
@@ -289,10 +289,10 @@ def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
 
         # Get fresh observation with seg buffer
         env.reset_robot()
-        demo.env.dummy_simulation_steps(10)
+        env.dummy_simulation_steps(10)
         rgb, depth, seg = env.camera.get_cam_img()
 
-        # Find all visible object IDs (exclude background=0, table, robot, basket)
+        # Find all visible object IDs
         visible_ids = set(np.unique(seg)) & set(env.obj_ids)
         if not visible_ids:
             print(f"  [GraspGen-Naive] Step {step}: No visible objects — stopping.")
@@ -300,53 +300,95 @@ def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
             status = "no_objects"
             break
 
-        # Pick a random object from visible set (seeded for reproducibility)
-        visible_list = sorted(visible_ids)
-        # Prioritize: try objects in order of visibility (largest mask first)
-        visible_list.sort(key=lambda oid: int((seg == oid).sum()), reverse=True)
-        chosen_obj_id = visible_list[step % len(visible_list)]
+        # For each visible object, get its mask and pixel count
+        # Filter to objects with enough pixels to attempt a grasp
+        candidates = []
+        for oid in visible_ids:
+            mask = (seg == oid).astype(np.uint8)
+            n_px = int(mask.sum())
+            if n_px >= 100:  # minimum pixels for GraspGen
+                candidates.append((oid, mask, n_px))
 
-        # Get mask from seg buffer
-        obj_mask = (seg == chosen_obj_id).astype(np.uint8)
-        n_pixels = int(obj_mask.sum())
+        if not candidates:
+            print(f"  [GraspGen-Naive] Step {step}: No objects large enough — stopping.")
+            fail_reason = "no_graspable_objects"
+            status = "perception_failure"
+            break
+
+        # Run GraspGen on each candidate to find best confidence
+        # (Quick pre-filter: only try top 5 largest to keep runtime reasonable)
+        candidates.sort(key=lambda x: x[2], reverse=True)
+        candidates = candidates[:5]
+
+        best_obj_id = None
+        best_mask = None
+        best_conf = -1.0
+        best_obj_name = ""
+
+        from tools import _build_pc_from_mask, _run_graspgen, _TABLE_Z
+        camera = env.camera
+        cam2rb = env.cam_to_robot_base
+
+        for oid, mask, n_px in candidates:
+            pc_robot = _build_pc_from_mask(camera, cam2rb, mask)
+            if len(pc_robot) < 50:
+                continue
+            grasps_np, confs_np = _run_graspgen(pc_robot, graspgen_sampler)
+            if len(grasps_np) == 0:
+                continue
+
+            # Filter by angle (≤60° from vertical) and table clearance
+            for i in range(len(grasps_np)):
+                pose = grasps_np[i]
+                approach = pose[:3, 2]
+                angle = np.degrees(np.arccos(np.clip(-approach[2], -1, 1)))
+                if angle > 60.0 or pose[2, 3] < _TABLE_Z:
+                    continue
+                if float(confs_np[i]) > best_conf:
+                    best_conf = float(confs_np[i])
+                    best_obj_id = oid
+                    best_mask = mask
+
+        if best_obj_id is None:
+            print(f"  [GraspGen-Naive] Step {step}: No feasible grasps on any object.")
+            fail_reason = "no_feasible_grasps"
+            status = "grasp_failure"
+            break
 
         # Resolve name
         try:
-            obj_idx = env.obj_ids.index(chosen_obj_id)
-            obj_name = env.obj_names[obj_idx]
+            obj_idx = env.obj_ids.index(best_obj_id)
+            best_obj_name = env.obj_names[obj_idx]
         except (ValueError, IndexError):
-            obj_name = f"obj_{chosen_obj_id}"
+            best_obj_name = f"obj_{best_obj_id}"
 
-        print(f"  [GraspGen-Naive] Step {step}: Grasping '{obj_name}' "
-              f"(obj_id={chosen_obj_id}, {n_pixels}px)")
+        n_pixels = int(best_mask.sum())
+        print(f"  [GraspGen-Naive] Step {step}: Grasping '{best_obj_name}' "
+              f"(obj_id={best_obj_id}, {n_pixels}px, best_conf={best_conf:.3f})")
 
         # ── Grounding log ──
-        _grounding_match = (chosen_obj_id == target_obj_id)
-        print(f"  [GROUNDING] obj_id={chosen_obj_id}, "
+        _grounding_match = (best_obj_id == target_obj_id)
+        print(f"  [GROUNDING] obj_id={best_obj_id}, "
               f"target_obj_id={target_obj_id}, "
               f"match={_grounding_match}")
 
-        if n_pixels < 20:
-            print(f"    Skipping — barely visible ({n_pixels}px)")
-            continue
-
-        # Execute grasp
-        demo.env.set_recording_motion(True)
+        # Execute grasp using full pipeline (with retries + re-perception)
+        env.set_recording_motion(True)
         grasp_result = execute_grasp_and_remove(
             demo=demo,
-            obj_id=chosen_obj_id,
-            sam_mask=obj_mask,
+            obj_id=best_obj_id,
+            sam_mask=best_mask,
             sam_model=sam_model,
             graspgen_sampler=graspgen_sampler,
             verbose=bool(args.verbose),
         )
-        demo.env.set_recording_motion(False)
+        env.set_recording_motion(False)
 
         grasp_attempts += 1
         if grasp_result.get("success"):
             grasp_successes += 1
-            objects_removed.append(obj_name)
-            print(f"    ✓ Grasp succeeded — '{obj_name}' removed")
+            objects_removed.append(best_obj_name)
+            print(f"    ✓ Grasp succeeded — '{best_obj_name}' removed")
         else:
             print(f"    ✗ Grasp failed")
 
