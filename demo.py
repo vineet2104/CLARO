@@ -253,6 +253,131 @@ def run_episode_unograsp(demo, target_name, target_obj_id, base_path,
     )
 
 
+def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
+                               args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using GraspGen-Naive baseline.
+
+    Strategy: Use the PyBullet segmentation buffer to identify all objects,
+    then attempt to grasp them one by one (random order) using GraspGen.
+    No VLM, no planning — just sequential grasping until the target ends
+    up in the basket or the budget is exhausted.
+    """
+    from tools import execute_grasp_and_remove
+
+    env = demo.env
+    sam_model = models_dict["sam_model"]
+    graspgen_sampler = models_dict["graspgen_sampler"]
+    max_actions = args.max_actions
+
+    grasp_attempts = 0
+    grasp_successes = 0
+    objects_removed = []
+    task_success = False
+    status = "budget_exhausted"
+    fail_reason = None
+
+    print(f"  [GraspGen-Naive] Starting — max {max_actions} grasp attempts")
+    print(f"  [GraspGen-Naive] Target: '{target_name}' (obj_id={target_obj_id})")
+
+    for step in range(max_actions):
+        # Check success before acting (consistent with other methods)
+        if step > 0 and check_target_in_basket(env, target_obj_id):
+            task_success = True
+            status = "success"
+            print(f"  ✓ TARGET IN BASKET after {step} grasps!")
+            break
+
+        # Get fresh observation with seg buffer
+        env.reset_robot()
+        demo.env.dummy_simulation_steps(10)
+        rgb, depth, seg = env.camera.get_cam_img()
+
+        # Find all visible object IDs (exclude background=0, table, robot, basket)
+        visible_ids = set(np.unique(seg)) & set(env.obj_ids)
+        if not visible_ids:
+            print(f"  [GraspGen-Naive] Step {step}: No visible objects — stopping.")
+            fail_reason = "no_visible_objects"
+            status = "no_objects"
+            break
+
+        # Pick a random object from visible set (seeded for reproducibility)
+        visible_list = sorted(visible_ids)
+        # Prioritize: try objects in order of visibility (largest mask first)
+        visible_list.sort(key=lambda oid: int((seg == oid).sum()), reverse=True)
+        chosen_obj_id = visible_list[step % len(visible_list)]
+
+        # Get mask from seg buffer
+        obj_mask = (seg == chosen_obj_id).astype(np.uint8)
+        n_pixels = int(obj_mask.sum())
+
+        # Resolve name
+        try:
+            obj_idx = env.obj_ids.index(chosen_obj_id)
+            obj_name = env.obj_names[obj_idx]
+        except (ValueError, IndexError):
+            obj_name = f"obj_{chosen_obj_id}"
+
+        print(f"  [GraspGen-Naive] Step {step}: Grasping '{obj_name}' "
+              f"(obj_id={chosen_obj_id}, {n_pixels}px)")
+
+        # ── Grounding log ──
+        _grounding_match = (chosen_obj_id == target_obj_id)
+        print(f"  [GROUNDING] obj_id={chosen_obj_id}, "
+              f"target_obj_id={target_obj_id}, "
+              f"match={_grounding_match}")
+
+        if n_pixels < 20:
+            print(f"    Skipping — barely visible ({n_pixels}px)")
+            continue
+
+        # Execute grasp
+        demo.env.set_recording_motion(True)
+        grasp_result = execute_grasp_and_remove(
+            demo=demo,
+            obj_id=chosen_obj_id,
+            sam_mask=obj_mask,
+            sam_model=sam_model,
+            graspgen_sampler=graspgen_sampler,
+            verbose=bool(args.verbose),
+        )
+        demo.env.set_recording_motion(False)
+
+        grasp_attempts += 1
+        if grasp_result.get("success"):
+            grasp_successes += 1
+            objects_removed.append(obj_name)
+            print(f"    ✓ Grasp succeeded — '{obj_name}' removed")
+        else:
+            print(f"    ✗ Grasp failed")
+
+    # Final success check
+    if not task_success and check_target_in_basket(env, target_obj_id):
+        task_success = True
+        status = "success"
+        print(f"  ✓ TARGET IN BASKET!")
+
+    if task_success:
+        print(f"  [GraspGen-Naive] SUCCESS after {grasp_attempts} grasps")
+    else:
+        print(f"  [GraspGen-Naive] FAILED — {grasp_attempts} grasps, "
+              f"{grasp_successes} successful")
+
+    return {
+        "status": status,
+        "task_success": task_success,
+        "target_name": target_name,
+        "total_vlm_steps": 0,
+        "manipulation_actions": grasp_attempts,
+        "grasp_attempts": grasp_attempts,
+        "grasp_successes": grasp_successes,
+        "push_attempts": 0,
+        "push_successes": 0,
+        "objects_removed": objects_removed,
+        "action_history": [],
+        "fail_reason": fail_reason,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Environment setup
 # ---------------------------------------------------------------------------
@@ -343,7 +468,8 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
+                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp",
+                            "graspgen_naive"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
@@ -595,6 +721,26 @@ def main():
             "graspnet_model": graspnet_model,
         }
 
+    elif args.method == "graspgen_naive":
+        from grasp_gen.grasp_server import GraspGenSampler, load_grasp_cfg
+        from tools import load_sam3_model
+        from claro.actions import set_finger_offset, set_num_pc_points
+
+        print(f"Loading GraspGen from {args.graspgen_config}...")
+        _gg_cfg = load_grasp_cfg(args.graspgen_config)
+        graspgen_sampler = GraspGenSampler(_gg_cfg)
+        set_finger_offset(0.0)
+        set_num_pc_points(args.num_pc_points)
+
+        print("Loading SAM3 model...")
+        sam_model = load_sam3_model()
+        print("GraspGen-Naive models loaded (GraspGen + SAM3).\n")
+
+        models_dict = {
+            "graspgen_sampler": graspgen_sampler,
+            "sam_model": sam_model,
+        }
+
     # ── Create output directory ──
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.output_dir:
@@ -829,6 +975,12 @@ def main():
 
                         elif args.method == "unograsp":
                             record = run_episode_unograsp(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "graspgen_naive":
+                            record = run_episode_graspgen_naive(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)

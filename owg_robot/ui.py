@@ -74,7 +74,7 @@ class RobotEnvUI:
         self.asset_path = asset_path
         self._two_pass_spawn = two_pass_spawn
         self.policy_type = str(policy_type).lower()
-        if self.policy_type not in ("claro", "owg", "thinkgrasp", "graspmas", "unograsp"):
+        if self.policy_type not in ("claro", "owg", "thinkgrasp", "graspmas", "unograsp", "graspgen_naive"):
             raise ValueError(f"Unsupported policy_type={policy_type}.")
         self.policy = None
 
@@ -969,6 +969,39 @@ class RobotEnvUI:
                 if action['action'] == 'fail':
                     fail_reason = action.get('reason', 'Unknown policy failure.')
                     break
+
+                # ── Grounding accuracy log ──
+                if self.policy_type == "owg" and action.get("action") in ("pick", "remove"):
+                    _marker_id = int(action["input"])
+                    _sam_masks = obs.get("masks")
+                    _seg = obs.get("seg")
+                    if _sam_masks is not None and _seg is not None and _marker_id - 1 < len(_sam_masks):
+                        _sel_mask = _sam_masks[_marker_id - 1]  # 0-indexed
+                        _seg_under_mask = _seg[_sel_mask]
+                        if len(_seg_under_mask) > 0:
+                            _unique, _counts = np.unique(_seg_under_mask, return_counts=True)
+                            _grounded_obj_id = int(_unique[_counts.argmax()])
+                            _grounding_match = (_grounded_obj_id == gt_target_id)
+                            print(f"  [GROUNDING] marker={_marker_id}, "
+                                  f"obj_id={_grounded_obj_id}, "
+                                  f"target_obj_id={gt_target_id}, "
+                                  f"match={_grounding_match}")
+                elif self.policy_type == "thinkgrasp":
+                    # ThinkGrasp: check first grasp pose proximity to target
+                    _poses = action.get("poses")
+                    _seg = obs.get("seg")
+                    if _poses is not None and len(_poses) > 0 and _seg is not None:
+                        # Use LangSAM mask if available in action, else use grasp pose
+                        _langsam_mask = action.get("langsam_mask")
+                        if _langsam_mask is not None:
+                            _seg_under_mask = _seg[_langsam_mask.astype(bool)]
+                            if len(_seg_under_mask) > 0:
+                                _unique, _counts = np.unique(_seg_under_mask, return_counts=True)
+                                _grounded_obj_id = int(_unique[_counts.argmax()])
+                                _grounding_match = (_grounded_obj_id == gt_target_id)
+                                print(f"  [GROUNDING] obj_id={_grounded_obj_id}, "
+                                      f"target_obj_id={gt_target_id}, "
+                                      f"match={_grounding_match}")
 
                 self.env.set_recording_motion(True)
                 success, done = self.step(action, grasps=grasps)
