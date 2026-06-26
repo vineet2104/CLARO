@@ -315,10 +315,12 @@ def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
             status = "perception_failure"
             break
 
-        # Run GraspGen on each candidate to find best confidence
-        # (Quick pre-filter: only try top 5 largest to keep runtime reasonable)
-        candidates.sort(key=lambda x: x[2], reverse=True)
-        candidates = candidates[:5]
+        # Run GraspGen on a random subset of candidates (no size bias)
+        # Shuffle deterministically based on episode seed + step
+        import random as _rng
+        _step_rng = _rng.Random(args.seed * 1000 + step if args.seed else step)
+        _step_rng.shuffle(candidates)
+        candidates = candidates[:5]  # cap at 5 for runtime
 
         best_obj_id = None
         best_mask = None
