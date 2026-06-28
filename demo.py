@@ -253,6 +253,27 @@ def run_episode_unograsp(demo, target_name, target_obj_id, base_path,
     )
 
 
+def run_episode_unograsp_gsam(demo, target_name, target_obj_id, base_path,
+                              args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using UnoGrasp + GroundedSAM + GraspNet (authors' pipeline)."""
+    from unograsp.agent_gsam import run_unograsp_gsam_episode
+
+    return run_unograsp_gsam_episode(
+        demo=demo,
+        target_name=target_name,
+        target_obj_id=target_obj_id,
+        base_path=base_path,
+        unograsp_model=models_dict["unograsp_model"],
+        grounded_sam_model=models_dict["grounded_sam_model"],
+        graspnet_model=models_dict["graspnet_model"],
+        max_actions=args.max_actions,
+        n_grasp_attempts=BENCHMARK_CFG.get("shared", {}).get("n_grasp_attempts", 2),
+        verbose=bool(args.verbose),
+        log_file=log_file,
+        check_success_fn=check_target_in_basket,
+    )
+
+
 def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
                                args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using GraspGen-Naive baseline.
@@ -513,7 +534,7 @@ def parse_args():
     # Method selection
     p.add_argument("--method", type=str, default="claro",
                    choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp",
-                            "graspgen_naive"],
+                            "unograsp_gsam", "graspgen_naive"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
@@ -762,6 +783,29 @@ def main():
         models_dict = {
             "unograsp_model": unograsp_model,
             "sam_model": sam_model,
+            "graspnet_model": graspnet_model,
+        }
+
+    elif args.method == "unograsp_gsam":
+        import torch
+        from unograsp.model import UnoGraspModel
+        from unograsp.grounded_sam import GroundedSAM
+        from thinkgrasp.grasp_detetor import Graspnet
+
+        _uno_cfg = BENCHMARK_CFG.get("unograsp", {})
+        _model_path = _uno_cfg.get(
+            "model_path",
+            "checkpoints/unograsp/UnoGrasp-Ratio-RL-IoU-nlp-small"
+        )
+
+        unograsp_model = UnoGraspModel(model_path=_model_path)
+        grounded_sam_model = GroundedSAM()
+        graspnet_model = Graspnet()
+        print("UnoGrasp-GSAM models loaded (VLM + GroundedSAM + GraspNet).\n")
+
+        models_dict = {
+            "unograsp_model": unograsp_model,
+            "grounded_sam_model": grounded_sam_model,
             "graspnet_model": graspnet_model,
         }
 
@@ -1019,6 +1063,12 @@ def main():
 
                         elif args.method == "unograsp":
                             record = run_episode_unograsp(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "unograsp_gsam":
+                            record = run_episode_unograsp_gsam(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)
