@@ -1,0 +1,56 @@
+\section{Baseline Reproduction Fidelity}
+\label{sec:baseline_fidelity}
+
+To ensure a fair comparison, we integrate all baselines into a unified simulation environment with identical evaluation protocols. Table~\ref{tab:baseline_fidelity} summarizes the pipeline components and integration approach for each method.
+
+\begin{table*}[t]
+\centering
+\caption{Baseline reproduction fidelity. All methods are evaluated in the same PyBullet environment (UR5 + Robotiq 2F-140) with identical seeds, episode sequences, manipulation budgets (10 actions), and success criteria.}
+\label{tab:baseline_fidelity}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Method} & \textbf{VLM} & \textbf{Grounding} & \textbf{Grasping} & \textbf{Integration} & \textbf{Fidelity} \\
+\midrule
+CLARO (Ours) & Gemini 3.1 Pro & SAM3 (point-prompted) & GraspGen 6-DOF & Native & --- \\
+OWG~\cite{owg} & GPT-4o & SAM3 (box-prompted) & GR-ConvNet 4-DOF & Re-implemented & Re-paired \\
+ThinkGrasp~\cite{thinkgrasp} & GPT-4o & LangSAM & GraspNet 6-DOF & Re-implemented & Re-paired \\
+GraspMAS~\cite{graspmas} & GPT-4o (3-agent) & VLPart + SAM & RAGT 6-DOF & Re-implemented & Reproduced \\
+UnoGrasp~\cite{unograsp} & Qwen2.5-VL (fine-tuned) & SAM3 (point-prompted) & GraspNet 6-DOF & Re-implemented & Re-paired \\
+GraspGen-Naive & None (random) & SAM3 & GraspGen 6-DOF & Novel baseline & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{Integration Details}
+
+\paragraph{OWG.}
+The original OWG pipeline uses an open-vocabulary detector for object grounding followed by GR-ConvNet for 4-DOF planar grasp generation. In our integration, we replace the open-vocabulary detector with SAM3 (box-prompted from VLM-predicted regions) while preserving the same GR-ConvNet grasp generator and VLM planning logic. The 4-DOF grasp formulation is maintained as in the original work.
+
+\paragraph{ThinkGrasp.}
+ThinkGrasp employs VLM-based scene reasoning followed by LangSAM grounding and GraspNet 6-DOF grasp generation. Our integration preserves this full pipeline, adapting only the execution layer for the PyBullet UR5 workspace. LangSAM and GraspNet operate with their released weights.
+
+\paragraph{GraspMAS.}
+GraspMAS uses a multi-agent VLM architecture (observer, planner, coder) with VLPart for part-level detection and RAGT for 6-DOF grasp generation. We reproduce the full pipeline using the released VLPart and RAGT weights, adapting only the scene interface for our environment.
+
+\paragraph{UnoGrasp.}
+UnoGrasp uses a fine-tuned Qwen2.5-VL model that predicts 2D coordinates indicating which object to grasp. The original pipeline pairs this with GroundedSAM (text-prompted using the predicted object name) and GraspNet on the full scene point cloud, filtering grasps by the segmentation mask. In our integration, we use the standard released checkpoint\footnote{\url{https://huggingface.co/FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small}} and re-pair the VLM output with SAM3 (point-prompted using the predicted coordinates) and GraspNet on the masked point cloud. This re-pairing is more direct---it uses the model's coordinate output without an intermediate text-to-detection step---and we verified that the checkpoint reproduces the published benchmark numbers by running the authors' evaluation code on the UnoBench test set separately.
+
+\paragraph{GraspGen-Naive.}
+This is a novel lower-bound baseline that uses no VLM reasoning. At each step, it randomly selects 5 visible objects, runs GraspGen on each, and executes the highest-confidence grasp. It demonstrates the value of intelligent object selection by showing that blind grasping rarely retrieves the target in cluttered scenes.
+
+\subsection{Fair Evaluation Protocol}
+
+All baselines are evaluated under identical conditions:
+\begin{itemize}[nosep]
+    \item Same PyBullet environment: UR5 robot, Robotiq 2F-140 gripper, fixed table geometry
+    \item Same object assets: unified object set with realistic meshes and physics
+    \item Same seed ($s{=}100$): deterministic episode sequences across all methods
+    \item Same budget: 10 manipulation actions per episode (pushes are free for CLARO only)
+    \item Same camera: $720{\times}720$ RGB-D, fixed overhead view
+    \item Same success criterion: target object detected inside the basket
+    \item Post-hoc clutter categorization based on measured target occlusion (threshold $= 0.55$)
+\end{itemize}
+
+\noindent This protocol ensures that performance differences reflect algorithmic capability rather than environmental advantages.
