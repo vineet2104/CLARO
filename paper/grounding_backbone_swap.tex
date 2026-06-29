@@ -1,13 +1,23 @@
 \section{Grounding Backbone Swap}
 \label{sec:grounding_swap}
 
-A potential concern is whether CLARO's performance is primarily attributable to the strength of its grounding backbone (Gemini 3.1 Pro as the visual pointer) rather than its architecture.  We address this by replacing the grounding backbone with Molmo-7B-D~\cite{molmo}, a local 7B-parameter pointing model, while keeping the planner (Gemini 3.1 Pro), grasping pipeline (GraspGen), and all other components fixed.
+A potential concern is whether CLARO's performance is attributable to the strength of its grounding backbone (Gemini 3.1 Pro as the visual pointer) rather than its planning architecture.  We address this by replacing the grounding backbone with Molmo-7B-D~\cite{molmo}, a local 7B-parameter pointing model, while keeping all other components fixed.
+
+\subsection{Motivation: Pointing Models vs.\ Open-World Detectors}
+
+CLARO's planner generates \emph{compositional referring expressions} to identify objects:
+\begin{itemize}[nosep]
+    \item Simple: ``orange fruit'', ``brown bowl''
+    \item Attribute-rich: ``blue and purple polka dot pencil case'', ``black box with purple graphics''
+    \item Spatially-grounded: ``black glasses case standing in the pink bowl'', ``large white plastic object on the right side''
+    \item Brand/instance-specific: ``Del Monte Whole Kernel Corn can'', ``Fancy Tomato Ketchup bottle''
+\end{itemize}
+
+\noindent Gemini 3.1 Pro, as a general-purpose VLM, handles these compositional queries because it jointly reasons over language and vision.  Molmo-7B-D, while trained on the pointing task (``point to X''), is \emph{not} an open-world detector---it lacks the compositional grounding capacity to resolve complex referring expressions that combine color, shape, spatial relations, and brand-level identity.  This mismatch is precisely what makes the swap informative: it reveals how much of CLARO's performance depends on the pointer's ability to ground the planner's rich language output.
 
 \subsection{Setup}
 
-CLARO's \texttt{perceive\_find\_object} tool uses a pointing model to localize objects in the scene.  In the default configuration, this is delegated to Gemini 3.1 Pro via a ``point to the [object]'' query.  We swap this single component to Molmo-7B-D (4-bit quantized, running locally), which outputs pixel coordinates in the same format.  The downstream pipeline (SAM3 segmentation, GraspGen grasping) remains identical.
-
-This isolates the effect of grounding quality: Molmo-7B-D is a capable open-source pointing model but operates at a lower capacity than Gemini 3.1 Pro, particularly on cluttered scenes with significant occlusion.
+CLARO's \texttt{perceive\_find\_object} tool uses the pointing backbone to localize objects via ``point to the [description]'' queries.  We swap only this component from Gemini 3.1 Pro to Molmo-7B-D (4-bit quantized, local inference), keeping the planner, SAM3 segmentation, and GraspGen grasping identical.
 
 \subsection{Results}
 
@@ -24,28 +34,32 @@ This isolates the effect of grounding quality: Molmo-7B-D is a capable open-sour
     \textbf{Grounding Backbone} & Low & High & Low & High \\
     \midrule
     Gemini 3.1 Pro (default)  & \textbf{89.5} & \textbf{88.6} & 3.0 & 4.9 \\
-    Molmo-7B-D                & 83.2 & 75.4 & 3.8 & 6.1 \\
+    Molmo-7B-D (pointing)     & 83.2 & 75.4 & 3.8 & 6.1 \\
     \bottomrule
   \end{tabular}
-  \caption{\textbf{Grounding backbone swap.} Replacing Gemini 3.1 Pro with Molmo-7B-D as the pointing backbone degrades Task SR by 6--13\,pp, with the larger gap in high clutter where precise localization under occlusion is critical.  Action steps increase as the agent requires additional perception attempts.}
+  \caption{\textbf{Grounding backbone swap.} Replacing Gemini 3.1 Pro with Molmo-7B-D as the pointing model degrades Task SR by 6--13\,pp.  The gap widens in high clutter where the planner produces complex referring expressions that exceed a pointing model's compositional grounding capacity.}
   \label{tab:grounding_swap}
 \end{table}
 
-Table~\ref{tab:grounding_swap} shows that swapping the grounding backbone causes a moderate performance drop---comparable in magnitude to swapping the grasping module (GraspGen$\to$GraspNet: $-$7.7\,pp high clutter, Table~\ref{tab:ablation}) or the planning model (Gemini$\to$GPT~5.4: $-$10.4\,pp high clutter).
-
 \subsection{Analysis}
 
-\paragraph{Low clutter is largely preserved.}
-When objects are well-separated and the target is visible, Molmo-7B-D localizes it reliably ($-$6.3\,pp).  The pointing task is straightforward---a single unoccluded object against a clear background---and even a 7B model handles it well.
+\paragraph{Compositional queries drive the gap.}
+In low clutter, objects are well-separated and the planner's queries are typically simple noun phrases (``orange fruit'', ``brown bowl'').  Molmo handles these reliably ($-$6.3\,pp).  In high clutter, the planner must distinguish between visually similar objects using multi-attribute descriptions (``light blue ribbed cylinder near the black shoe''), spatial references, or brand-level identity.  Molmo-7B-D, trained on canonical pointing examples, lacks the compositional reasoning to resolve these---it may point to \emph{any} blue object or \emph{any} cylinder, leading to incorrect grounding that cascades into wasted grasp attempts on the wrong object.
 
-\paragraph{High clutter degrades more substantially.}
-Under heavy occlusion ($-$13.2\,pp), the weaker pointer fails more often to localize partially-visible targets and occluders, triggering additional perception retries and wasting budget.  Notably, the \emph{planning} remains coherent---the agent still correctly reasons about which objects to remove---but cannot execute because grounding fails.  This is evidenced by the higher action-step count (6.1 vs.\ 4.9): the agent attempts more manipulations because earlier attempts targeted the wrong object due to localization error.
+\paragraph{The failure mode is grounding, not planning.}
+Examining the Molmo-backed agent's behavior qualitatively, we observe that its \emph{plans} remain coherent---it correctly identifies which occluders to remove and in what order.  The failures occur at the grounding step: the pointer localizes the wrong object, SAM segments it, and the grasp succeeds physically but removes the wrong item.  This wastes budget without progress, explaining both the higher action-step count (6.1 vs.\ 4.9) and the SR drop.
 
-\paragraph{Architecture robustness.}
-Despite the 13\,pp drop in high clutter, the Molmo-backed CLARO still substantially outperforms the No-Memory ablation (75.4\% vs.\ 52.9\%) and the No-Push ablation (75.4\% vs.\ 60.0\%).  This confirms that CLARO's architectural contributions---closed-loop replanning, long-term memory, and push-based decluttering---provide value \emph{independent} of the grounding backbone's strength.  A stronger pointer improves absolute numbers, but the system's clutter-robustness derives from its planning architecture, not from a single powerful sub-module.
+\paragraph{Architecture still provides substantial value.}
+Despite the 13\,pp drop in high clutter, Molmo-backed CLARO (75.4\%) still substantially outperforms architectural ablations that remove planning capabilities:
+\begin{itemize}[nosep]
+    \item vs.\ No-Memory (52.9\%): +22.5\,pp
+    \item vs.\ No-Push (60.0\%): +15.4\,pp
+    \item vs.\ No-Replanning (56.6\%): +18.8\,pp
+\end{itemize}
+This confirms that CLARO's gains derive from its planning architecture---closed-loop replanning, memory-driven failure avoidance, and strategic pushing---not from a single powerful sub-module.
 
 \subsection{Discussion}
 
-This result supports our central claim: CLARO is an \emph{architecture} for cluttered grasping, not a wrapper around a specific model.  The grounding backbone is one interchangeable component, and CLARO gracefully degrades with a weaker one while retaining its structural advantages.  Conversely, CLARO improves as pointing models improve---a desirable property for a system designed to integrate future foundation-model advances.
+This experiment reveals a clean decomposition: the grounding backbone determines \emph{how accurately} the agent can localize named objects, while the planning architecture determines \emph{how intelligently} it sequences actions under uncertainty.  Both matter, but the architecture contributes the larger share of clutter-robustness.
 
-The 13\,pp gap between Gemini and Molmo in high clutter also suggests a promising direction: investing in better open-source pointing models (e.g., Molmo2-ER~\cite{molmo}, specifically trained for embodied spatial reasoning) would directly translate to improved CLARO performance without any architectural changes.
+The result also highlights a practical trade-off.  Gemini 3.1 Pro provides superior compositional grounding but requires API access; Molmo-7B-D runs locally but struggles with the rich referring expressions that emerge naturally from VLM-based planning.  As open-source pointing models improve in compositional understanding (e.g., Molmo2-ER~\cite{molmo}, trained specifically for embodied spatial reasoning), CLARO will benefit directly without architectural changes---the grounding backbone is a modular, swappable component.
