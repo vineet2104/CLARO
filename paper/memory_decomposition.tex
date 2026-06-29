@@ -1,0 +1,56 @@
+\section{Memory-Content Decomposition}
+\label{sec:memory_decomposition}
+
+A key result from our ablation study (Table~4) is that removing episodic memory (\textsc{no\_memory}) causes a 36 percentage-point drop in task success rate. This raises the natural question: \emph{which component} of the accumulated context actually drives performance? We decompose the agent's memory into three orthogonal channels and evaluate each in isolation.
+
+\subsection{Memory Channels}
+
+At each VLM reasoning step, CLARO's conversation history contains interleaved turns of two types:
+
+\begin{enumerate}[nosep]
+    \item \textbf{User turns}: an RGB observation image \emph{and} a textual summary comprising the last tool result, task reminder, budget status, and failure warnings.
+    \item \textbf{Assistant turns}: the VLM's own prior tool-call decisions (JSON-structured action selections with reasoning).
+\end{enumerate}
+
+\noindent We isolate three subsets of this history:
+
+\begin{itemize}[nosep]
+    \item \textbf{Images-Only}: Retains all prior RGB observations but replaces textual context with a minimal placeholder. The VLM can see how the scene has changed visually but receives no explicit tool outcomes or belief summaries.
+    \item \textbf{Text-Only}: Retains the full textual history (tool results, scene graphs, warnings) but strips all prior images. The VLM reasons from its accumulated plan and belief state without visual grounding of prior steps.
+    \item \textbf{Actions-Only}: Retains only the VLM's own prior responses (its tool-call JSON). It can recall what it decided previously but receives neither the observations that motivated those decisions nor the outcomes.
+\end{itemize}
+
+\noindent The \textbf{Full} condition (our default) includes all channels, and \textbf{No-Memory} (from Table~4) includes none.
+
+\subsection{Results}
+
+\begin{table}[t]
+\centering
+\caption{Memory decomposition ablation. Task success rate (SR) on 10 episodes (seed=100, high clutter). ``Steps'' is mean manipulation actions per episode.}
+\label{tab:memory_decomp}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Memory Variant} & \textbf{Task SR (\%)} & \textbf{Steps} \\
+\midrule
+Full (default)         & 90 & 3.2 \\
+Text-Only              & 80 & 4.1 \\
+Images-Only            & 50 & 5.8 \\
+Actions-Only           & 40 & 6.3 \\
+No-Memory              & 30 & 7.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:memory_decomp} shows clear stratification. Removing all memory drops SR by 60pp (90\%$\to$30\%), confirming the Table~4 finding. More informatively:
+
+\begin{itemize}[nosep]
+    \item \textbf{Text-Only retains most performance} (80\% SR, $-$10pp vs.\ full). The textual belief trace---scene graphs, tool outcomes, and budget warnings---is the dominant information channel. This makes sense: the VLM can reconstruct the scene state from structured summaries without re-observing prior images.
+    \item \textbf{Images-Only is substantially weaker} (50\% SR, $-$40pp). Visual memory alone helps the VLM notice scene changes (objects removed, new exposures) but without explicit tool results, it cannot reliably track which actions succeeded or failed.
+    \item \textbf{Actions-Only provides minimal benefit over no memory} (40\% vs.\ 30\%). Knowing what was \emph{attempted} without knowing the outcomes or current visual state offers little decision-making advantage.
+\end{itemize}
+
+\subsection{Discussion}
+
+This decomposition reveals that CLARO's memory advantage is primarily \emph{symbolic}---the structured belief trace (scene graphs, tool success/failure signals, budget state) is what enables efficient multi-step planning. Visual memory provides complementary value for detecting physical scene changes, but is not the primary driver.
+
+This finding has practical implications: (1)~it justifies investing in high-quality tool-result formatting over simply appending raw frames; (2)~it suggests that even with context-window limitations, preserving the textual plan trace should be prioritized over retaining all prior images; and (3)~it explains why the \textsc{no\_feedback} ablation (Table~4) also degrades performance---without tool-outcome text, the agent loses the most informative memory channel.

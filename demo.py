@@ -537,7 +537,8 @@ def parse_args():
                             "unograsp_gsam", "graspgen_naive"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
-                   choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
+                   choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5",
+                            "memory_images_only", "memory_text_only", "memory_actions_only"],
                    help="CLARO ablation mode. Only used with --method claro.")
 
     # Episode config

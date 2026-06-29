@@ -249,6 +249,60 @@ class ClaroAgent:
 
         return "\n\n".join(user_parts)
 
+    def _filter_memory_for_ablation(self) -> Optional[List[dict]]:
+        """Filter conversation history based on memory ablation variant.
+
+        Returns the appropriate extra_messages for the VLM call:
+          - None (no_memory): No history at all
+          - memory_images_only: Only images, text stripped
+          - memory_text_only: Only text, images stripped
+          - memory_actions_only: Only assistant turns (tool-call JSON)
+          - full / other ablations: Full conversation
+        """
+        if not self.conversation:
+            return None
+
+        if self.ablation == "no_memory":
+            return None
+
+        if self.ablation == "memory_images_only":
+            # Keep images from user turns; replace text with minimal placeholder
+            filtered = []
+            for msg in self.conversation:
+                if msg["role"] == "user" and msg.get("images"):
+                    filtered.append({
+                        "role": "user",
+                        "text": "(previous observation)",
+                        "images": msg["images"],
+                    })
+            return filtered if filtered else None
+
+        if self.ablation == "memory_text_only":
+            # Keep all text but strip images
+            filtered = []
+            for msg in self.conversation:
+                filtered.append({
+                    "role": msg["role"],
+                    "text": msg["text"],
+                    "images": [],
+                })
+            return filtered if filtered else None
+
+        if self.ablation == "memory_actions_only":
+            # Only assistant turns (VLM's own tool-call decisions)
+            filtered = []
+            for msg in self.conversation:
+                if msg["role"] == "assistant":
+                    filtered.append({
+                        "role": "assistant",
+                        "text": msg["text"],
+                        "images": [],
+                    })
+            return filtered if filtered else None
+
+        # Default: full conversation (for None, no_push, no_feedback, graspnet, gpt5)
+        return self.conversation
+
     def call_vlm_for_action(self, rgb: np.ndarray, user_prompt: str) -> dict:
         """Call the VLM and get a parsed tool-call response."""
         vlm_response = call_vlm(
@@ -258,8 +312,7 @@ class ClaroAgent:
             model_name=self.model_name,
             temperature=0.0,
             max_tokens=16384,
-            extra_messages=(self.conversation if self.conversation else None)
-                          if self.ablation != "no_memory" else None,
+            extra_messages=self._filter_memory_for_ablation(),
         )
 
         # Update conversation
