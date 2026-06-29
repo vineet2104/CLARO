@@ -61,8 +61,8 @@ High-clutter episodes comprise ${\sim}20$\% of our 100-episode runs (post-hoc ca
 
 In high clutter, CLARO's per-attempt Grasping SR is 45.3\% yet Task SR is 88.6\%.  This apparent discrepancy arises from three factors:
 
-\paragraph{1.\ Multiple attempts within the budget.}
-Each episode allows up to 10 manipulation actions.  A successful episode in high clutter uses a mean of \textbf{5.2 grasp attempts} (Table~\ref{tab:grasp_budget}), of which 2.4 succeed.  With a per-attempt success rate of 45\%, the probability of achieving \emph{at least one} target grasp in 5 attempts is $1 - (1{-}0.45)^5 = 0.95$---closely matching the observed 88.6\% Task SR (the gap accounts for episodes where all successes land on non-target objects).
+\paragraph{1.\ The budget enables a multi-step clearing strategy.}
+Each episode allows up to 10 manipulation actions.  A successful episode in high clutter uses a mean of \textbf{5.2 grasp attempts} (Table~\ref{tab:grasp_budget}), of which 2.4 succeed physically.  The agent first clears occluders (mean 1.4 objects removed before the target), then grasps the now-exposed target.  The 10-action budget provides sufficient runway for this sequential strategy: even when individual grasps fail (55\% of the time), the agent re-perceives, adjusts, and retries---progressively decluttering until the target is reachable.
 
 \paragraph{2.\ Occluder grasps inflate the denominator.}
 Grasping SR counts \emph{all} grasp attempts, including those on occluding objects that must be removed to expose the target.  Of the 150 successful grasps across all episodes:
