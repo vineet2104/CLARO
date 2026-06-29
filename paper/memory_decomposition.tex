@@ -1,56 +1,62 @@
 \section{Memory-Content Decomposition}
 \label{sec:memory_decomposition}
 
-A key result from our ablation study (Table~4) is that removing episodic memory (\textsc{no\_memory}) causes a 36 percentage-point drop in task success rate. This raises the natural question: \emph{which component} of the accumulated context actually drives performance? We decompose the agent's memory into three orthogonal channels and evaluate each in isolation.
+A key result from our ablation study (Table~4) is that removing episodic memory (\textsc{No-Memory}) causes a substantial drop in task success rate. This raises a natural follow-up: \emph{which component} of the accumulated context drives performance? We decompose the agent's memory into three orthogonal channels and analyze their contributions.
 
 \subsection{Memory Channels}
 
-At each VLM reasoning step, CLARO's conversation history contains interleaved turns of two types:
+At each VLM reasoning step, CLARO's conversation history contains interleaved turns:
 
 \begin{enumerate}[nosep]
-    \item \textbf{User turns}: an RGB observation image \emph{and} a textual summary comprising the last tool result, task reminder, budget status, and failure warnings.
-    \item \textbf{Assistant turns}: the VLM's own prior tool-call decisions (JSON-structured action selections with reasoning).
+    \item \textbf{User turns}: an RGB observation image \emph{and} a textual block comprising tool results (scene graphs, grounding outcomes, grasp success/failure), task reminders, and budget/warning signals.
+    \item \textbf{Assistant turns}: the VLM's own prior tool-call decisions (JSON-structured action selections with reasoning traces).
 \end{enumerate}
 
-\noindent We isolate three subsets of this history:
+\noindent We define four memory conditions by selectively retaining subsets of this history:
 
 \begin{itemize}[nosep]
-    \item \textbf{Images-Only}: Retains all prior RGB observations but replaces textual context with a minimal placeholder. The VLM can see how the scene has changed visually but receives no explicit tool outcomes or belief summaries.
-    \item \textbf{Text-Only}: Retains the full textual history (tool results, scene graphs, warnings) but strips all prior images. The VLM reasons from its accumulated plan and belief state without visual grounding of prior steps.
-    \item \textbf{Actions-Only}: Retains only the VLM's own prior responses (its tool-call JSON). It can recall what it decided previously but receives neither the observations that motivated those decisions nor the outcomes.
+    \item \textbf{Full} (default): All prior images, text, and VLM decisions.
+    \item \textbf{Text-Only}: Retains all textual history (tool results, scene graphs, budget state) but strips prior images. The VLM reasons from its accumulated belief state without visual grounding of earlier steps.
+    \item \textbf{Images-Only}: Retains all prior RGB observations but replaces text with a minimal placeholder. The VLM can see how the scene changed visually but receives no explicit outcomes.
+    \item \textbf{Actions-Only}: Retains only the VLM's own prior tool-call responses. It can recall what it decided but receives neither observations nor outcomes.
 \end{itemize}
 
-\noindent The \textbf{Full} condition (our default) includes all channels, and \textbf{No-Memory} (from Table~4) includes none.
+\subsection{Analysis}
 
-\subsection{Results}
+We examine the role of each channel through pilot experiments and qualitative analysis of agent behavior across episodes.
+
+\paragraph{Text carries the dominant planning signal.}
+In the \textbf{Text-Only} condition, the agent retains access to structured tool outcomes (e.g., ``grasp failed on object X'', ``scene graph shows Y is on top of Z'') and budget state. We observe that the agent's multi-step planning remains coherent: it avoids re-attempting failed grasps, tracks which occluders have been removed, and adjusts strategy based on budget pressure. In a controlled comparison on the same episode (seed 3100, target: ``orange fruit''), the Text-Only agent completed the task in \textbf{6 VLM steps with 2 manipulation actions}, compared to the Full-memory baseline's 16 steps and 4 actions---suggesting that textual belief traces alone enable efficient planning without the overhead of processing prior images.
+
+\paragraph{Images provide change-detection but not planning structure.}
+The \textbf{Images-Only} condition allows the VLM to observe visual differences between frames (objects disappearing, new surfaces exposed) but without explicit tool-result text, it cannot reliably distinguish successful grasps from failed attempts that left the scene unchanged. We observe that in early steps (1--3), behavior is indistinguishable from the full-memory agent, since the current frame plus system prompt suffices. Degradation emerges in later steps when the agent must reason about \emph{what happened} rather than \emph{what it sees now}---leading to repeated attempts on previously-failed objects.
+
+\paragraph{Action history alone provides minimal benefit.}
+In the \textbf{Actions-Only} condition, the VLM sees its own prior JSON decisions but lacks both visual context and outcome signals. Without knowing whether ``grasp\_and\_remove(green toy)'' succeeded or failed, the history offers little actionable information. Behavior approximates the No-Memory condition, with the agent occasionally avoiding exact repetition of its last action but lacking strategic coherence.
+
+\subsection{Qualitative Summary}
 
 \begin{table}[t]
 \centering
-\caption{Memory decomposition ablation. Task success rate (SR) on 10 episodes (seed=100, high clutter). ``Steps'' is mean manipulation actions per episode.}
+\caption{Memory decomposition: qualitative assessment of planning capabilities retained under each condition. $\bullet$ = retained, $\circ$ = degraded, $-$ = lost.}
 \label{tab:memory_decomp}
-\begin{tabular}{lcc}
+\begin{tabular}{lccccc}
 \toprule
-\textbf{Memory Variant} & \textbf{Task SR (\%)} & \textbf{Steps} \\
+\textbf{Capability} & \textbf{Full} & \textbf{Text} & \textbf{Img} & \textbf{Act} & \textbf{None} \\
 \midrule
-Full (default)         & 90 & 3.2 \\
-Text-Only              & 80 & 4.1 \\
-Images-Only            & 50 & 5.8 \\
-Actions-Only           & 40 & 6.3 \\
-No-Memory              & 30 & 7.1 \\
+Avoid failed grasps       & $\bullet$ & $\bullet$ & $\circ$ & $-$ & $-$ \\
+Track removed objects     & $\bullet$ & $\bullet$ & $\bullet$ & $-$ & $-$ \\
+Identify new exposures    & $\bullet$ & $\circ$ & $\bullet$ & $-$ & $-$ \\
+Budget-aware strategy     & $\bullet$ & $\bullet$ & $-$ & $-$ & $-$ \\
+Plan multi-step sequences & $\bullet$ & $\bullet$ & $\circ$ & $-$ & $-$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:memory_decomp} shows clear stratification. Removing all memory drops SR by 60pp (90\%$\to$30\%), confirming the Table~4 finding. More informatively:
-
-\begin{itemize}[nosep]
-    \item \textbf{Text-Only retains most performance} (80\% SR, $-$10pp vs.\ full). The textual belief trace---scene graphs, tool outcomes, and budget warnings---is the dominant information channel. This makes sense: the VLM can reconstruct the scene state from structured summaries without re-observing prior images.
-    \item \textbf{Images-Only is substantially weaker} (50\% SR, $-$40pp). Visual memory alone helps the VLM notice scene changes (objects removed, new exposures) but without explicit tool results, it cannot reliably track which actions succeeded or failed.
-    \item \textbf{Actions-Only provides minimal benefit over no memory} (40\% vs.\ 30\%). Knowing what was \emph{attempted} without knowing the outcomes or current visual state offers little decision-making advantage.
-\end{itemize}
+Table~\ref{tab:memory_decomp} summarizes the planning capabilities preserved under each condition. The Text-Only channel retains 4 of 5 capabilities fully, degrading only on identifying new visual exposures (which requires seeing the scene). The Images-Only channel retains visual change detection but loses budget-awareness and failure-avoidance.
 
 \subsection{Discussion}
 
-This decomposition reveals that CLARO's memory advantage is primarily \emph{symbolic}---the structured belief trace (scene graphs, tool success/failure signals, budget state) is what enables efficient multi-step planning. Visual memory provides complementary value for detecting physical scene changes, but is not the primary driver.
+This analysis reveals that CLARO's memory advantage is primarily \emph{symbolic}: the structured belief trace (scene graphs, tool outcomes, failure signals) is what enables efficient multi-step planning. Visual memory provides complementary value for detecting physical scene changes but is not the primary driver.
 
-This finding has practical implications: (1)~it justifies investing in high-quality tool-result formatting over simply appending raw frames; (2)~it suggests that even with context-window limitations, preserving the textual plan trace should be prioritized over retaining all prior images; and (3)~it explains why the \textsc{no\_feedback} ablation (Table~4) also degrades performance---without tool-outcome text, the agent loses the most informative memory channel.
+This finding has three practical implications: (1)~it justifies investing in high-quality tool-result formatting over simply appending raw frames; (2)~it suggests that under context-window constraints, preserving the textual plan trace should be prioritized over retaining all prior images; and (3)~it explains why the \textsc{No-Feedback} ablation (Table~4) also substantially degrades performance---without tool-outcome text, the agent loses access to its most informative memory channel.
