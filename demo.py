@@ -564,6 +564,10 @@ def parse_args():
                    default="./owg_robot/assets/object_annotations_eval.json")
     p.add_argument("--renderer", type=str, default="blender",
                    choices=["pybullet", "blender"])
+    p.add_argument("--segmentation_model", type=str, default="sam3",
+                   choices=["sam3", "sam"],
+                   help="Segmentation backbone for OWG/ThinkGrasp. "
+                        "sam3=Ultralytics SAM3 (default), sam=original SAM ViT-H.")
     p.add_argument("--random_table_texture", type=int, default=1, choices=[0, 1])
     p.add_argument("--lighting_mode", type=str, default="easy",
                    choices=["easy", "hard"])
@@ -730,13 +734,38 @@ def main():
         }
 
     elif args.method == "owg":
-        from third_party.sam3 import SAM3Segmentator
-        print("\nLoading SAM3 model...")
-        sam_model = SAM3Segmentator()
-        print("SAM3 model loaded.\n")
+        import torch
+        if args.segmentation_model == "sam":
+            from owg.markers.segmentor import SegmentAnythingMarkGenerator
+            from PIL import Image as _PILImage
+            _device = "cuda" if torch.cuda.is_available() else "cpu"
+            print(f"\nLoading original SAM (facebook/sam-vit-huge) on {_device}...")
+            _sam_generator = SegmentAnythingMarkGenerator(device=_device)
+
+            # Wrap to match SAM3Segmentator interface (returns dict with 'sam_masks')
+            class _SAMAdapter:
+                def __init__(self, generator):
+                    self._gen = generator
+                def predict(self, image_np, half=False, conf=0.25, verbose=False):
+                    pil_img = _PILImage.fromarray(image_np)
+                    detections = self._gen.generate(pil_img)
+                    if detections.mask is not None and len(detections.mask) > 0:
+                        masks = detections.mask.astype(bool)
+                    else:
+                        masks = np.empty((0, image_np.shape[0], image_np.shape[1]), dtype=bool)
+                    return {"sam_masks": masks}
+
+            sam_model = _SAMAdapter(_sam_generator)
+            print("SAM model loaded (adapted to SAM3 interface).\n")
+        else:
+            from third_party.sam3 import SAM3Segmentator
+            print("\nLoading SAM3 model...")
+            sam_model = SAM3Segmentator()
+            print("SAM3 model loaded.\n")
 
         models_dict = {
             "sam_model": sam_model,
+            "segmentation_model": args.segmentation_model,
         }
 
     elif args.method == "thinkgrasp":

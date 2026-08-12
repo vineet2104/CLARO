@@ -68,6 +68,7 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
         "--use_planes", str(args.use_planes),
         "--num_pc_points", str(args.num_pc_points),
         "--two_pass_spawn", str(args.two_pass_spawn),
+        "--segmentation_model", args.segmentation_model,
     ]
     if args.clutter_level:
         cmd.extend(["--clutter_level", args.clutter_level])
@@ -293,7 +294,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="CLARO parallel orchestrator")
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
+                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp", "graspgen_naive"],
                    help="Method to run across workers.")
     p.add_argument("--n_workers", type=int, default=4)
     p.add_argument("--n_gpus", type=int, default=1)
@@ -315,6 +316,9 @@ def parse_args():
     p.add_argument("--random_table_texture", type=int, default=1)
     p.add_argument("--use_planes", type=int, default=1)
     p.add_argument("--num_pc_points", type=int, default=4000)
+    p.add_argument("--segmentation_model", type=str, default="sam3",
+                   choices=["sam3", "sam"],
+                   help="Segmentation backbone for OWG. sam3=default, sam=original SAM ViT-H.")
     p.add_argument("--two_pass_spawn", type=int, default=0)
     p.add_argument("--clutter_level", type=str, default="high",
                    choices=["low", "medium", "high"])
@@ -332,6 +336,8 @@ def parse_args():
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5"],
                    help="CLARO ablation mode. Only used with --method claro.")
+    p.add_argument("--episode_list", type=str, default=None,
+                   help="Comma-separated episode IDs to run (overrides --n_episodes).")
     p.add_argument("--output_dir", type=str, default=None)
     return p.parse_args()
 
@@ -363,7 +369,16 @@ def main():
         json.dump(vars(args), f, indent=2)
 
     # Assign episodes
-    assignments = assign_episodes(args.n_episodes, args.n_workers)
+    if args.episode_list:
+        # Use explicit episode list instead of range(n_episodes)
+        ep_list = sorted([int(x) for x in args.episode_list.split(",")])
+        args.n_episodes = max(ep_list) + 1  # needed for demo.py seed calculation
+        assignments = [[] for _ in range(args.n_workers)]
+        for i, ep in enumerate(ep_list):
+            assignments[i % args.n_workers].append(ep)
+        print(f"  Using explicit episode list: {ep_list}")
+    else:
+        assignments = assign_episodes(args.n_episodes, args.n_workers)
     for wid, eps in enumerate(assignments):
         if eps:
             print(f"  Worker {wid}: episodes {eps[0]}-{eps[-1]} ({len(eps)} total)")

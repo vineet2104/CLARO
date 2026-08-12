@@ -69,9 +69,42 @@ $PYTHON demo_parallel.py --method claro \
 
 ---
 
-## 2. (Placeholder) Additional Experiments
+## 2. Segmentation Backbone Swap: OWG with SAM instead of SAM3
 
-_Add new experiment sections here as they are designed._
+**Goal:** Test whether SAM3 gives OWG an unfair advantage over its original pipeline. OWG was designed with automatic SAM-based segmentation — our default uses SAM3 (Ultralytics). This experiment replaces SAM3 with the original SAM ViT-H to check if the upgrade matters.
+
+**Background:**
+- **OWG (default)**: SAM3 (`third_party/sam3/sam3.pt`) — automatic mask generation, newer model
+- **OWG (this exp)**: Original SAM ViT-H (`facebook/sam-vit-huge`) — same automatic mask generation, older model
+- **ThinkGrasp**: Already uses original SAM ViT-H via LangSAM — no change needed
+
+**Implementation:** Added `--segmentation_model sam` flag. Uses `SegmentAnythingMarkGenerator` from `owg/markers/segmentor.py` wrapped with an adapter to match SAM3Segmentator's interface.
+
+### Experiment 2a: OWG with Original SAM
+
+```bash
+$PYTHON demo_parallel.py --method owg \
+    --segmentation_model sam \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/owg_sam_seed100_easy_100ep
+```
+
+**Baseline comparison:** OWG with SAM3 → 84% easy (Low 87.3%, High 78.9%)
+
+**Expected outcome:** Slight drop (~2-5pp) since SAM3 produces better masks than original SAM, especially for small/occluded objects. If results are comparable, it confirms OWG's performance isn't primarily driven by the SAM3 upgrade.
+
+### Paper framing
+- If comparable: "OWG's performance is robust to the segmentation backbone version."
+- If SAM3 is meaningfully better: "SAM3 provides X pp improvement over original SAM for automatic mask generation in cluttered scenes, benefiting all mask-based methods equally."
+
+### Notes
+- Original SAM ViT-H weights downloaded from HuggingFace (`facebook/sam-vit-huge`) on first use
+- SAM ViT-H checkpoint is also at `checkpoints/grounded_sam/sam_vit_h_4b8939.pth` (already downloaded)
+- ThinkGrasp already uses original SAM, so no separate experiment needed for it
+- This flag only affects OWG; CLARO uses SAM3 for point-prompted segmentation (different use case)
 
 ---
 
