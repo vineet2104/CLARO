@@ -161,6 +161,70 @@ $PYTHON demo_parallel.py --method thinkgrasp \
 
 ---
 
+## 4. Grounding Backbone Swap: CLARO with Molmo-7B-D Pointer
+
+**Goal:** Show CLARO is robust to the grounding backbone. Replace the default Gemini 3.1 Pro pointer with Molmo-7B-D (a local open-weight pointing model) to demonstrate that CLARO's architectural gains (memory, replanning, pushing) persist even with a weaker grounding module.
+
+**Background:**
+- Default: `--pointing_model vlm --pointing_vlm_model gcp/google/gemini-3.1-pro-preview` — Gemini answers "Point to the X" queries
+- This experiment: `--pointing_model molmo` — local Molmo-7B-D (`allenai/Molmo-7B-D-0924`) predicts pixel coordinates
+- Molmo is a 7B pointing model, NOT an open-world detector — it struggles with complex referring expressions (e.g., "the partially occluded red object behind the yellow cup")
+- Already analyzed in `paper/grounding_backbone_swap.tex` but needs empirical validation
+
+**Key differences:**
+| | Gemini Pointer | Molmo-7B-D Pointer |
+|---|---|---|
+| Model size | ~100B+ (API) | 7B (local GPU) |
+| Input | Full image + text prompt | Full image + text prompt |
+| Output | `{"found": true, "row": ..., "col": ...}` JSON | Raw text with `<point>x, y</point>` coordinates |
+| Complex refs | Strong (understands spatial relations, occlusion) | Weak (often fails on multi-hop descriptions) |
+| Cost | API cost per call | Free (local inference) |
+| Latency | ~1-2s | ~0.5s |
+
+### Experiment 4a: CLARO with Molmo Pointer (Easy Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method claro \
+    --pointing_model molmo \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/claro_molmo_seed100_easy_100ep
+```
+
+### Experiment 4b: CLARO with Molmo Pointer (Hard Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method claro \
+    --pointing_model molmo \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode hard \
+    --save_blend_anim 0 \
+    --output_dir rollouts/claro_molmo_seed100_hard_100ep
+```
+
+**Baselines:**
+- CLARO with Gemini pointer (easy): Low 89.5% / High 88.6% (overall ~89.8%)
+- CLARO with Gemini pointer (hard): Low 94.7% / High 84.2% (overall ~92.9%)
+
+**Expected outcome:** ~5-10pp drop due to Molmo's weaker grounding on complex referrals. Estimated: Low ~83% / High ~75%.
+
+### Paper framing
+- "CLARO is robust to the grounding backbone and improves with a stronger one"
+- Architecture contributes more than any single sub-module: even with Molmo, CLARO + memory still outperforms baselines without memory
+- Key comparison: CLARO-Molmo vs No-Memory ablation — if CLARO-Molmo > No-Memory, the architecture (not the pointer) drives the gains
+
+### Notes
+- Molmo-7B-D loads on GPU — needs sufficient VRAM alongside SAM3 + GraspGen
+- `--n_gpus 2` recommended to fit all models
+- Molmo checkpoint auto-downloaded from HuggingFace on first use
+- Coordinate parsing: `tools.py:parse_molmo_points()` extracts `<point>x, y</point>` format
+- If Molmo fails to find an object, it returns empty points → triggers retry logic in CLARO agent
+
+---
+
 ## Running Notes
 
 | Experiment | Output Dir | Status | Result |
@@ -170,3 +234,5 @@ $PYTHON demo_parallel.py --method thinkgrasp \
 | 2a: OWG + SAM | `rollouts/owg_sam_seed100_easy_100ep` | Ready to run | — |
 | 3a: OWG + Gemini | `rollouts/owg_gemini_seed100_easy_100ep` | Ready to run | — |
 | 3b: ThinkGrasp + Gemini | `rollouts/thinkgrasp_gemini_seed100_easy_100ep` | Ready to run | — |
+| 4a: CLARO + Molmo (easy) | `rollouts/claro_molmo_seed100_easy_100ep` | Ready to run | — |
+| 4b: CLARO + Molmo (hard) | `rollouts/claro_molmo_seed100_hard_100ep` | Ready to run | — |
