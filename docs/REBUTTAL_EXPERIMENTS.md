@@ -108,9 +108,65 @@ $PYTHON demo_parallel.py --method owg \
 
 ---
 
+## 3. Baselines with Gemini 3.1 Pro Planner (Same VLM as CLARO)
+
+**Goal:** Isolate the effect of CLARO's architecture vs. its VLM choice. By giving OWG and ThinkGrasp the same Gemini 3.1 Pro planner that CLARO uses, we show whether CLARO's advantage comes from the planning architecture or from using a stronger VLM.
+
+**Background:**
+- Default: OWG and ThinkGrasp use GPT-5.4 as their planner
+- This experiment: Replace GPT-5.4 with Gemini 3.1 Pro (`gcp/google/gemini-3.1-pro-preview`)
+- CLARO already uses Gemini 3.1 Pro — so this makes the comparison apples-to-apples on the VLM side
+
+**Implementation:** Both methods' VLM call paths now route through `call_model()` (from `models.py`) when given a non-OpenAI model name. This was added to:
+- `owg/gpt_utils.py`: `request_gpt()` detects non-OpenAI model prefixes and delegates to `call_model()`
+- `thinkgrasp/policy.py`: `ThinkGraspPolicy` routes through `call_model()` for non-OpenAI models
+
+### Experiment 3a: OWG with Gemini 3.1 Pro
+
+```bash
+$PYTHON demo_parallel.py --method owg \
+    --model_name "gcp/google/gemini-3.1-pro-preview" \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/owg_gemini_seed100_easy_100ep
+```
+
+**Baseline:** OWG with GPT-5.4 → 84% easy (Low 87.3%, High 78.9%)
+
+### Experiment 3b: ThinkGrasp with Gemini 3.1 Pro
+
+```bash
+$PYTHON demo_parallel.py --method thinkgrasp \
+    --model_name "gcp/google/gemini-3.1-pro-preview" \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/thinkgrasp_gemini_seed100_easy_100ep
+```
+
+**Baseline:** ThinkGrasp with GPT-5.4 → 74% easy (Low 73.4%, High 76.2%)
+
+### Paper framing
+- If CLARO still wins: "Even when baselines use the same VLM (Gemini 3.1 Pro), CLARO's architectural features (memory, replanning, pushing) provide X pp additional benefit."
+- If baselines improve substantially with Gemini: "VLM quality matters, but CLARO's architecture provides an additional Y pp on top of the VLM upgrade."
+- Key comparison: OWG-Gemini vs CLARO-Gemini isolates architecture (both have same VLM, same SAM3).
+
+### Notes
+- Gemini routing requires `GOOGLE_API_KEY` in `.env` (for direct Gemini) or `NV_API_KEY` (for `gcp/google/` prefix via NVIDIA gateway)
+- The `gcp/google/gemini-3.1-pro-preview` prefix routes through NVIDIA API gateway
+- ThinkGrasp's `max_completion_tokens=713` is preserved — Gemini respects this limit
+
+---
+
 ## Running Notes
 
 | Experiment | Output Dir | Status | Result |
 |-----------|-----------|--------|--------|
 | 1a: Qwen3 planner | `rollouts/claro_qwen3_planner_seed100_easy_100ep` | Ready to run | — |
 | 1b: Qwen3 full | `rollouts/claro_qwen3_full_seed100_easy_100ep` | Ready to run | — |
+| 2a: OWG + SAM | `rollouts/owg_sam_seed100_easy_100ep` | Ready to run | — |
+| 3a: OWG + Gemini | `rollouts/owg_gemini_seed100_easy_100ep` | Ready to run | — |
+| 3b: ThinkGrasp + Gemini | `rollouts/thinkgrasp_gemini_seed100_easy_100ep` | Ready to run | — |

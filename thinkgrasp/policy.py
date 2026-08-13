@@ -35,11 +35,18 @@ class ThinkGraspPolicy:
         self.config_path = config_path
         self.model_name = model_name
 
-        # Initialize OpenAI
-        self.api_key = os.environ.get("OPENAI_API_KEY")
-        if not self.api_key:
-            logging.warning("OPENAI_API_KEY not found in environment variables.")
-        self.client = OpenAI(api_key=self.api_key)
+        # Initialize OpenAI (only needed for direct OpenAI models)
+        self._use_openai_direct = not any(
+            model_name.startswith(p) for p in
+            ("gcp/", "azure/", "aws/", "nvidia/", "openai/", "gemini", "grok-", "qwen/")
+        )
+        if self._use_openai_direct:
+            self.api_key = os.environ.get("OPENAI_API_KEY")
+            if not self.api_key:
+                logging.warning("OPENAI_API_KEY not found in environment variables.")
+            self.client = OpenAI(api_key=self.api_key)
+        else:
+            self.client = None
 
         # Initialize the shared GraspNet model
         self.graspnet = graspnet_model
@@ -75,96 +82,109 @@ class ThinkGraspPolicy:
                     "cropping_box": None,
                     "objects": []
                 }
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Given a 1024x1024 input image and the provided instruction, perform the following steps:\n"
-                            "Target Object Selection:\n"
-                            "Identify the object in the image that best matches the instruction. If the target object is found, select it as the target object.\n"
-                            "If the target object is not visible, select the most cost-effective object or object part considering ease of grasping, importance, and safety.\n"
-                            "If the object has a handle or a part that is easier or safer to grasp, strongly prefer to select that part.\n"
-                            "Consider the geometric shape of the objects and the gripper's success rate when selecting the target object or object part.\n"
-                            "Output the name of the selected object or object part as [object:color and name] or [object part:color and name]..\n"
-                            "Round object means like ball. Cup is different from mug."
-                            "Cropping Box Calculation:\n"
-                            "Calculate a cropping box that includes the target object and all surrounding objects that might be relevant for grasping.\n"
-                            "Provide the coordinates of the cropping box in the format (top-left x, top-left y, bottom-right x, bottom-right y).\n"
-                            "Object Properties within Cropping Box:\n"
-                            "For each object within the cropping box, provide the following properties:\n"
-                            "Grasping Score: Evaluate the ease or difficulty of grasping the object on a scale from 0 to 100 (0 being extremely difficult, 100 being extremely easy).\n"
-                            "Material Composition: Evaluate the material composition of the object on a scale from 0 to 100 (0 being extremely weak, 100 being extremely strong).\n"
-                            "Surface Texture: Evaluate the texture of the object's surface on a scale from 0 to 100 (0 being extremely smooth, 100 being extremely rough).\n"
-                            "Stability Assessment: Assess the stability of the object on a scale from 0 to 100 (0 being extremely unstable, 100 being extremely stable).\n"
-                            "Centroid Coordinates: Provide the coordinates (x, y) of the object's center of mass across the entire image.\n"
-                            "Preferred Grasping Location: Divide the cropping box into a 3x3 grid and return a number from 1 to 9 indicating the preferred grasping location (1 for top-left, 9 for bottom-right).\n"
-                            "Additionally, consider the preferred grasping location that is most successful for the UR5 robotic arm and gripper.\n"
-                            "Output should be in the following format:\n"
-                            "Selected Object/Object Part: [object:color and name] or [object part:color and name]\n"
-                            "Cropping Box Coordinates: (top-left x, top-left y, bottom-right x, bottom-right y)\n"
-                            "Objects and Their Properties:\n"
-                            "Object: [color and name]\n"
-                            "Grasping Score: [value]\n"
-                            "Material Composition: [value]\n"
-                            "Surface Texture: [value]\n"
-                            "Stability Assessment: [value]\n"
-                            "Centroid Coordinates: (x, y)\n"
-                            "Preferred Grasping Location: [value]\n"
-                            "...\n"
-                            "Example Output:\n"
-                            "Selected Object/Object Part: [object:blue ball]\n"
-                            "Cropping Box Coordinates: (50, 50, 200, 200)\n"
-                            "Objects and Their Properties:\n"
-                            "Object: Blue Ball\n"
-                            "Grasping Score: 90\n"
-                            "Material Composition: 80\n"
-                            "Surface Texture: 20\n"
-                            "Stability Assessment: 95\n"
-                            "Centroid Coordinates: (125, 125)\n"
-                            "Preferred Grasping Location: 5\n"
-                            "Object: Yellow Bottle\n"
-                            "Grasping Score: 75\n"
-                            "Material Composition: 70\n"
-                            "Surface Texture: 30\n"
-                            "Stability Assessment: 80\n"
-                            "Centroid Coordinates: (100, 150)\n"
-                            "Preferred Grasping Location: 3\n"
-                            "Object: Black and Blue Scissors\n"
-                            "Grasping Score: 60\n"
-                            "Material Composition: 85\n"
-                            "Surface Texture: 40\n"
-                            "Stability Assessment: 70\n"
-                            "Centroid Coordinates: (175, 175)\n"
-                            "Preferred Grasping Location: 7"
-                        )
-                    },
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": user_query},
-                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{base64_image}"}}
-                        ]
-                    }
-                ],
+        _thinkgrasp_system_prompt = (
+            "Given a 1024x1024 input image and the provided instruction, perform the following steps:\n"
+            "Target Object Selection:\n"
+            "Identify the object in the image that best matches the instruction. If the target object is found, select it as the target object.\n"
+            "If the target object is not visible, select the most cost-effective object or object part considering ease of grasping, importance, and safety.\n"
+            "If the object has a handle or a part that is easier or safer to grasp, strongly prefer to select that part.\n"
+            "Consider the geometric shape of the objects and the gripper's success rate when selecting the target object or object part.\n"
+            "Output the name of the selected object or object part as [object:color and name] or [object part:color and name]..\n"
+            "Round object means like ball. Cup is different from mug."
+            "Cropping Box Calculation:\n"
+            "Calculate a cropping box that includes the target object and all surrounding objects that might be relevant for grasping.\n"
+            "Provide the coordinates of the cropping box in the format (top-left x, top-left y, bottom-right x, bottom-right y).\n"
+            "Object Properties within Cropping Box:\n"
+            "For each object within the cropping box, provide the following properties:\n"
+            "Grasping Score: Evaluate the ease or difficulty of grasping the object on a scale from 0 to 100 (0 being extremely difficult, 100 being extremely easy).\n"
+            "Material Composition: Evaluate the material composition of the object on a scale from 0 to 100 (0 being extremely weak, 100 being extremely strong).\n"
+            "Surface Texture: Evaluate the texture of the object's surface on a scale from 0 to 100 (0 being extremely smooth, 100 being extremely rough).\n"
+            "Stability Assessment: Assess the stability of the object on a scale from 0 to 100 (0 being extremely unstable, 100 being extremely stable).\n"
+            "Centroid Coordinates: Provide the coordinates (x, y) of the object's center of mass across the entire image.\n"
+            "Preferred Grasping Location: Divide the cropping box into a 3x3 grid and return a number from 1 to 9 indicating the preferred grasping location (1 for top-left, 9 for bottom-right).\n"
+            "Additionally, consider the preferred grasping location that is most successful for the UR5 robotic arm and gripper.\n"
+            "Output should be in the following format:\n"
+            "Selected Object/Object Part: [object:color and name] or [object part:color and name]\n"
+            "Cropping Box Coordinates: (top-left x, top-left y, bottom-right x, bottom-right y)\n"
+            "Objects and Their Properties:\n"
+            "Object: [color and name]\n"
+            "Grasping Score: [value]\n"
+            "Material Composition: [value]\n"
+            "Surface Texture: [value]\n"
+            "Stability Assessment: [value]\n"
+            "Centroid Coordinates: (x, y)\n"
+            "Preferred Grasping Location: [value]\n"
+            "...\n"
+            "Example Output:\n"
+            "Selected Object/Object Part: [object:blue ball]\n"
+            "Cropping Box Coordinates: (50, 50, 200, 200)\n"
+            "Objects and Their Properties:\n"
+            "Object: Blue Ball\n"
+            "Grasping Score: 90\n"
+            "Material Composition: 80\n"
+            "Surface Texture: 20\n"
+            "Stability Assessment: 95\n"
+            "Centroid Coordinates: (125, 125)\n"
+            "Preferred Grasping Location: 5\n"
+            "Object: Yellow Bottle\n"
+            "Grasping Score: 75\n"
+            "Material Composition: 70\n"
+            "Surface Texture: 30\n"
+            "Stability Assessment: 80\n"
+            "Centroid Coordinates: (100, 150)\n"
+            "Preferred Grasping Location: 3\n"
+            "Object: Black and Blue Scissors\n"
+            "Grasping Score: 60\n"
+            "Material Composition: 85\n"
+            "Surface Texture: 40\n"
+            "Stability Assessment: 70\n"
+            "Centroid Coordinates: (175, 175)\n"
+            "Preferred Grasping Location: 7"
+        )
 
-                temperature=0,
-                max_completion_tokens=713,
-                top_p=1,
-                frequency_penalty=0,
-                presence_penalty=0
-            )
-            output = response.choices[0].message.content
+        try:
+            if not self._use_openai_direct:
+                # Route through project's unified model router (Gemini, NVIDIA, etc.)
+                from models import call_model
+                output = call_model(
+                    images=[image_np],
+                    prompt=user_query,
+                    system_prompt=_thinkgrasp_system_prompt,
+                    model_name=self.model_name,
+                    temp=0.0,
+                    n_tokens=713,
+                )
+                print("Requested model:", self.model_name)
+            else:
+                # Original OpenAI direct path
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {"role": "system", "content": _thinkgrasp_system_prompt},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": user_query},
+                                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{base64_image}"}}
+                            ]
+                        }
+                    ],
+                    temperature=0,
+                    max_completion_tokens=713,
+                    top_p=1,
+                    frequency_penalty=0,
+                    presence_penalty=0
+                )
+                output = response.choices[0].message.content
+                print("Requested model:", response.model)
+
             result = self.process_grasping_result(output)
-            print("Requested model:", response.model)
             print("GPT response:")
             print(output)
             print()
 
         except Exception as e:
-            logging.error(f"Error with OpenAI API request: {e}")
+            logging.error(f"Error with VLM API request: {e}")
 
         # Fallback target selection
         if not result['selected_object']:
@@ -282,12 +302,16 @@ class ThinkGraspPolicy:
                 ranked_indices=action_indices,
             )
 
+        # Include first LangSAM mask for grounding accuracy measurement
+        _langsam_mask_np = masks[0].cpu().numpy() if masks is not None and masks.numel() > 0 else None
+
         return {
             'action': 'pick',
             'input': user_query,
             'pose': selected_action,      # keep backward compatibility
             'poses': selected_actions,    # ranked grasp candidates
-            'chosen_target': goal
+            'chosen_target': goal,
+            'langsam_mask': _langsam_mask_np,  # for grounding SR measurement
         }
 
     # Helper Methods

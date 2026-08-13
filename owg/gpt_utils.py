@@ -173,15 +173,40 @@ def compose_payload(images: List[np.ndarray], prompt: str, system_prompt: str, d
     return payload
 
 
+def _is_openai_direct_model(model_name: str) -> bool:
+    """Check if model_name should go through OpenAI API directly."""
+    if not model_name:
+        return True
+    # These prefixes route through call_model (NVIDIA/Gemini/xAI/etc.)
+    for prefix in ("gcp/", "azure/", "aws/", "nvidia/", "openai/", "gemini", "grok-", "qwen/"):
+        if model_name.startswith(prefix) or model_name.lower().startswith(prefix):
+            return False
+    return True
+
+
 def request_gpt(images: Union[np.ndarray, List[np.ndarray]], prompt: str, system_prompt: str, detail: str = "auto", temp: float = 0.0, n_tokens: int = 8192, n: int = 1, return_logprobs: bool = False, in_context_examples: List[dict] = None, model_name: str = "gpt-5.4", seed: Optional[int] = None, disable_thinking: bool = False) -> str:
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {openai_api_key}"
-    }
     # convert single image prompt to multiple for compatibility
     if not isinstance(images, List):
         assert isinstance(images, np.ndarray), "Provide either a numpy array, a PIL image, an image path string or a list of the above."
         images = [images]
+
+    # Route non-OpenAI models through the project's unified call_model router
+    if not _is_openai_direct_model(model_name):
+        from models import call_model
+        return call_model(
+            images=images,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            model_name=model_name,
+            temp=temp,
+            n_tokens=n_tokens,
+            disable_thinking=disable_thinking,
+        )
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {openai_api_key}"
+    }
     
     payload = compose_payload(images=images, prompt=prompt, detail=detail, system_prompt=system_prompt, n=n, temperature=temp, max_tokens=n_tokens, return_logprobs=return_logprobs, in_context_examples=in_context_examples, model_name=model_name, disable_thinking=disable_thinking)
     response = requests.post(url=API_URL, headers=headers, json=payload).json()
@@ -189,15 +214,8 @@ def request_gpt(images: Union[np.ndarray, List[np.ndarray]], prompt: str, system
     if 'error' in response:
         raise ValueError(response['error']['message'])
 
-    # SUNGSU: DEBUG
-    # print("Requested model:", model_name)
-    # print("Actual model used:", response.get("model"))
-    # print("Response before\n", response)
-    # print("Tokens:", n_tokens)
-
     response = [r['message']['content'] for r in response['choices']]
     response = response[0] if n == 1 else response
-    #print("Response after\n", response)
 
     return response
 
