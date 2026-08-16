@@ -135,6 +135,16 @@ $PYTHON demo_parallel.py --method owg \
 
 **Baseline:** OWG with GPT-5.4 → 84% easy (Low 87.3%, High 78.9%)
 
+**Fix applied (commit 3801d51):** First run failed 60/74 episodes due to response
+parsing incompatibility. OWG's parsers were hardcoded to GPT-5.4's exact output
+format. Fixed by:
+1. Grounder: Regex-based "final answer is: [IDs]" extraction (case-insensitive, fallback to last bracketed list)
+2. Planner: Multiple JSON extraction patterns (Plan: ```json, bare ```json, bare ```, raw JSON array)
+3. Grasp ranker: Same regex fix as grounder
+4. policy.py: Graceful handling of parse failures (returns action='fail' instead of crash)
+
+Parse failures are now soft failures (episode records reason + continues) not crashes.
+
 ### Experiment 3b: ThinkGrasp with Gemini 3.1 Pro
 
 ```bash
