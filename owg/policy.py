@@ -47,9 +47,19 @@ class OwgPolicy:
                 os.makedirs(os.path.dirname(save_grounding_path), exist_ok=True)
                 Image.fromarray(marked_image_grounding).save(save_grounding_path)
 
-        dets, target_mask, target_ids = self.grounder.request(text_query=user_query,
+        grounding_result = self.grounder.request(text_query=user_query,
                                                     image=image.copy(),
                                                     data=marker_data)
+
+        # Handle parse failures: grounder returns {} on failure, or a 3-tuple on success
+        if not grounding_result or isinstance(grounding_result, dict):
+            print(f"Object not found (grounding parse failed): {user_query}")
+            return {
+                "action": "fail",
+                "reason": f"Target object not found (grounding failed): {user_query}.",
+            }
+
+        dets, target_mask, target_ids = grounding_result
 
         try:
             target_id = int(target_ids[0])   # assume single correct object
@@ -64,6 +74,14 @@ class OwgPolicy:
         plan = self.planner.request(text_query=target_id,
                             image=image.copy(),
                             data=marker_data)
+
+        if plan is None or len(plan) == 0:
+            print(f"Planning failed (could not parse plan) for target_id={target_id}")
+            return {
+                "action": "fail",
+                "reason": f"Planning failed: could not parse VLM plan for target {target_id}.",
+            }
+
         action = plan[0]
         action["target_id"] = target_id
 

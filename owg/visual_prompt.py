@@ -313,10 +313,27 @@ class VisualPrompterGrounding(VisualPrompter):
         markers = data["markers"]
         labels = list(data['labels'])
         try:
-            # Extract the portion of the response that contains the final answer IDs
-            output_IDs_str = (response.split("final answer is:")[1].replace(
-                ".", "").strip())
+            # Extract the portion of the response that contains the final answer IDs.
+            # Support multiple formats: "My final answer is: [1,2]", "final answer is: [1,2]",
+            # "Final Answer: [1,2]", etc.
+            import re as _re
+            _match = _re.search(
+                r"(?:my\s+)?final\s+answer\s*(?:is)?[:\s]*(\[[\d\s,]+\])",
+                response, _re.IGNORECASE
+            )
+            if _match:
+                output_IDs_str = _match.group(1).strip()
+            else:
+                # Fallback: look for any bracketed list of integers near the end
+                _all_lists = _re.findall(r"\[[\d\s,]+\]", response)
+                if _all_lists:
+                    output_IDs_str = _all_lists[-1]
+                else:
+                    raise ValueError(f"Could not find ID list in response: {response[:200]}")
+
             output_IDs = eval(output_IDs_str)  # Convert string to list of IDs
+            if isinstance(output_IDs, int):
+                output_IDs = [output_IDs]
 
             # Convert to `labels` indexing
             output_IDs_ret = [labels.index(x) for x in output_IDs]
@@ -331,6 +348,7 @@ class VisualPrompterGrounding(VisualPrompter):
 
         except Exception as e:
             print(f"Failed parsing response: {e}")
+            print(f"  Response was: {response[:300]}")
             return {}
 
 
@@ -388,11 +406,37 @@ class VisualPrompterPlanning(VisualPrompterGrounding):
         Returns:
         A list of Python dictionaries containing the parsed actions and inputs.
         """
+        # Try multiple patterns for robustness across VLMs:
+        # 1. Original: "Plan:\n```json\n...\n```"
         match = re.search(r"Plan:\s*```json(.*?)```", response, re.DOTALL)
+        if not match:
+            # 2. Just ```json ... ``` without "Plan:" prefix
+            match = re.search(r"```json(.*?)```", response, re.DOTALL)
+        if not match:
+            # 3. ``` ... ``` (no language tag)
+            match = re.search(r"```(.*?)```", response, re.DOTALL)
+        if not match:
+            # 4. Raw JSON array (no code block at all)
+            match = re.search(r"(\[[\s\S]*\])", response)
+
         if match:
+            json_str = match.group(1).strip()
             # Replace single quotes with double quotes for valid JSON
-            json_str = match.group(1).strip().replace("'", '"')
-            return json.loads(json_str)
+            json_str = json_str.replace("'", '"')
+            try:
+                return json.loads(json_str)
+            except json.JSONDecodeError:
+                # Try fixing common issues: trailing commas, comments
+                json_str = re.sub(r",\s*([}\]])", r"\1", json_str)
+                json_str = re.sub(r"//.*?\n", "\n", json_str)
+                try:
+                    return json.loads(json_str)
+                except json.JSONDecodeError as e:
+                    print(f"Failed to parse JSON from response: {e}")
+                    print(f"  Extracted JSON string: {json_str[:300]}")
+                    return None
+
+        print(f"No JSON plan found in response: {response[:300]}")
         return None
 
 
@@ -557,20 +601,36 @@ class VisualPrompterGraspRanking(VisualPrompter):
         """
         grasps = data["grasp_markers"]
         try:
-            # Extract the portion of the response that contains the final answer IDs
-            output_IDs_str = (response.split("final answer is:")[1].replace(
-                ".", "").strip())
-            output_IDs = eval(output_IDs_str)  # Convert string to list of IDs
+            import re as _re
+            # Robust extraction: support "My final answer is: [1,2]", "final answer is: [1,2]", etc.
+            _match = _re.search(
+                r"(?:my\s+)?final\s+answer\s*(?:is)?[:\s]*(\[[\d\s,]+\])",
+                response, _re.IGNORECASE
+            )
+            if _match:
+                output_IDs_str = _match.group(1).strip()
+            else:
+                # Fallback: last bracketed list of integers
+                _all_lists = _re.findall(r"\[[\d\s,]+\]", response)
+                if _all_lists:
+                    output_IDs_str = _all_lists[-1]
+                else:
+                    raise ValueError(f"Could not find ID list in response: {response[:200]}")
 
-            # Convert to 1-indexing
+            output_IDs = eval(output_IDs_str)  # Convert string to list of IDs
+            if isinstance(output_IDs, int):
+                output_IDs = [output_IDs]
+
+            # Convert to 0-indexing (response uses 1-indexed)
             output_IDs_ret = [x - 1 for x in output_IDs]
 
-            # Return the masks corresponding to the extracted IDs
+            # Return the grasps corresponding to the extracted IDs
             sorted_grasps = [grasps[i] for i in output_IDs_ret]
             best_grasp = sorted_grasps[0]
 
             return sorted_grasps, best_grasp, output_IDs_ret
 
         except Exception as e:
-            print(f"Failed parsing response: {e}")
+            print(f"Failed parsing grasp ranking response: {e}")
+            print(f"  Response was: {response[:300]}")
             return {}
