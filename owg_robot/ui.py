@@ -880,7 +880,7 @@ class RobotEnvUI:
         dz = pos[2] - target_zone[2]
         return dx < 0.15 and dy < 0.15 and dz > -0.05 and dz < 0.25
 
-    def run_episode(self, target_name: str, base_path: str, max_actions: int = MAX_ACTIONS_PER_SCENE):  
+    def run_episode(self, target_name: str, base_path: str, max_actions: int = MAX_ACTIONS_PER_SCENE, task_instruction: str = None):  
         # error handler
         if not isinstance(base_path, str) or len(base_path.strip()) == 0:
             raise ValueError("base_path must be a non-empty string")
@@ -910,7 +910,7 @@ class RobotEnvUI:
 
         try:
             # ground-truth target id (from the simulator scene)
-            target_name_prompt = target_name.replace("_", " ")
+            target_name_prompt = task_instruction if task_instruction else target_name.replace("_", " ")
             try:
                 gt_target_id = self.env.obj_ids[self.env.obj_names.index(target_name)]
             except ValueError:

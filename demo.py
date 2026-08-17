@@ -140,7 +140,8 @@ def check_target_in_basket(env, target_obj_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 def run_episode_claro(demo, target_name, target_obj_id, base_path,
-                      args, models_dict, initial_seg=None, log_file=None):
+                      args, models_dict, initial_seg=None, log_file=None,
+                      task_instruction=None):
     """Run one episode using the CLARO agent."""
     from claro import run_claro_episode
 
@@ -166,12 +167,16 @@ def run_episode_claro(demo, target_name, target_obj_id, base_path,
         initial_seg=initial_seg,
         check_success_fn=check_target_in_basket,
         ablation=getattr(args, "ablation", None),
+        task_instruction=task_instruction,
     )
 
 def run_episode_owg(demo, target_name, target_obj_id, base_path,
-                    args, models_dict, initial_seg=None, log_file=None):
+                    args, models_dict, initial_seg=None, log_file=None,
+                    task_instruction=None):
     """Run one episode using OWG baseline."""
-    record = demo.run_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
+    record = demo.run_episode(target_name=target_name, base_path=base_path,
+                              max_actions=args.max_actions,
+                              task_instruction=task_instruction)
 
     # Normalize output fields to match demo_new.py summary format.
     return {
@@ -192,9 +197,12 @@ def run_episode_owg(demo, target_name, target_obj_id, base_path,
 
 
 def run_episode_thinkgrasp(demo, target_name, target_obj_id, base_path,
-                           args, models_dict, initial_seg=None, log_file=None):
+                           args, models_dict, initial_seg=None, log_file=None,
+                           task_instruction=None):
     """Run one episode using ThinkGrasp baseline."""
-    record = demo.run_episode(target_name=target_name, base_path=base_path, max_actions=args.max_actions)
+    record = demo.run_episode(target_name=target_name, base_path=base_path,
+                              max_actions=args.max_actions,
+                              task_instruction=task_instruction)
 
     return {
         "status": record.get("status"),
@@ -836,6 +844,9 @@ def parse_args():
     p.add_argument("--occlusion_threshold", type=float, default=0.55,
                    help="Occlusion threshold for clutter categorization. "
                         "<=threshold = 'low', >threshold = 'high'.")
+    p.add_argument("--diverse_prompts", action="store_true", default=False,
+                   help="Use diverse instruction templates instead of fixed "
+                        "'Grasp the X'. Templates from prompts/diverse_task_templates.txt.")
 
     # GraspGen config
     p.add_argument("--graspgen_config", type=str,
@@ -891,6 +902,20 @@ def main():
         cfg.policy.vis = bool(args.vis)
     cfg.n_objects = int(args.n_objects)
 
+    # Load diverse prompt templates if requested
+    _diverse_templates = []
+    if args.diverse_prompts:
+        _templates_path = os.path.join(os.path.dirname(__file__),
+                                       "prompts", "diverse_task_templates.txt")
+        with open(_templates_path, "r") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    _diverse_templates.append(line)
+        assert len(_diverse_templates) >= 10, \
+            f"Expected >=10 templates, got {len(_diverse_templates)}"
+        print(f"[diverse_prompts] Loaded {len(_diverse_templates)} instruction templates")
+
     print(f"\n{'='*60}")
     print(f"  CLARO Environment Interface")
     print(f"  Method: {args.method}")
@@ -899,6 +924,8 @@ def main():
     print(f"  Episodes: {args.n_episodes} | Objects: {args.n_objects} | "
           f"Budget: {args.max_actions}")
     print(f"  Renderer: {args.renderer} | Seed: {base_seed}")
+    if args.diverse_prompts:
+        print(f"  Diverse prompts: YES ({len(_diverse_templates)} templates)")
     print(f"{'='*60}")
 
     # ── Load object annotations ──
@@ -1338,16 +1365,26 @@ def main():
             base_path = os.path.join(ep_dir, stem)
             log_path = os.path.join(ep_dir, f"{stem}_log.log")
 
+            # ── Generate task instruction ──
+            if args.diverse_prompts and _diverse_templates:
+                # Deterministic template selection based on episode seed
+                _tmpl_rng = random.Random(episode_seed)
+                _tmpl = _tmpl_rng.choice(_diverse_templates)
+                task_instruction = _tmpl.format(object=target_display_name)
+            else:
+                task_instruction = f"Grasp the \"{target_display_name}\""
+
             with open(os.path.join(ep_dir, f"{stem}_task.json"), "w") as f:
                 json.dump({
                     "episode": ep,
-                    "task": f"Grasp the \"{target_display_name}\"",
+                    "task": task_instruction,
                     "target_name": target_display_name,
                     "target_obj_id": int(target_obj_id),
                     "target_occlusion": round(target_occ, 3),
                     "clutter_category": clutter_category,
                     "n_objects": len(demo.env.obj_ids),
                     "episode_seed": episode_seed,
+                    "diverse_prompts": args.diverse_prompts,
                 }, f, indent=2)
 
             # ── Run the method ──
@@ -1360,30 +1397,36 @@ def main():
 
                     print(f"\n{'='*60}")
                     print(f"  Episode {ep+1}/{args.n_episodes} [{args.method}]")
-                    print(f"  Task: Grasp the \"{target_display_name}\"")
+                    print(f"  Task: {task_instruction}")
                     print(f"  Target occlusion: {target_occ:.0%} → clutter={clutter_category}")
                     print(f"  Objects: {list(demo.env.obj_names)}")
                     print(f"  Seed: {episode_seed}")
                     print(f"{'='*60}")
+
+                    # Pass diverse instruction to methods that use VLM queries
+                    _task_instr = task_instruction if args.diverse_prompts else None
 
                     try:
                         if args.method == "claro":
                             record = run_episode_claro(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
-                                initial_seg=settled_seg, log_file=log_file)
+                                initial_seg=settled_seg, log_file=log_file,
+                                task_instruction=_task_instr)
                     
                         elif args.method == "owg":
                             record = run_episode_owg(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
-                                initial_seg=settled_seg, log_file=log_file)
+                                initial_seg=settled_seg, log_file=log_file,
+                                task_instruction=_task_instr)
 
                         elif args.method == "thinkgrasp":
                             record = run_episode_thinkgrasp(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
-                                initial_seg=settled_seg, log_file=log_file)
+                                initial_seg=settled_seg, log_file=log_file,
+                                task_instruction=_task_instr)
 
                         elif args.method == "graspmas":
                             record = run_episode_graspmas(

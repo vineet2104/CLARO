@@ -103,9 +103,11 @@ class ClaroAgent:
         verbose: bool = True,
         log_dir: str = None,
         ablation: str = None,
+        task_instruction: str = None,
     ):
         self.model_name = model_name
         self.target_name = target_name
+        self.task_instruction = task_instruction  # diverse prompt override
         self.max_actions = max_actions
         self.molmo_processor = molmo_processor
         self.molmo_model = molmo_model
@@ -187,10 +189,12 @@ class ClaroAgent:
         self.total_steps += 1
         user_parts: List[str] = []
 
+        _task_str = self.task_instruction if self.task_instruction else f"Grasp the \"{self.target_name}\" and place it in the basket."
+
         if self.total_steps == 1:
             # First turn
             user_parts.append(
-                f"TASK: Grasp the \"{self.target_name}\" and place it in the basket.\n\n"
+                f"TASK: {_task_str}\n\n"
                 f"The attached image shows the INITIAL cluttered scene. "
                 f"The target object may be partially or fully occluded by other objects. "
                 f"Use perception and manipulation tools to find, expose, and grasp the target."
@@ -226,8 +230,7 @@ class ClaroAgent:
 
             # Remind of task
             user_parts.append(
-                f"REMINDER — TASK: Grasp the \"{self.target_name}\" "
-                f"and place it in the basket."
+                f"REMINDER — TASK: {_task_str}"
             )
 
         # Step info
@@ -1074,6 +1077,7 @@ def run_claro_episode(
     initial_seg=None,
     check_success_fn=None,
     ablation: str = None,
+    task_instruction: str = None,
 ) -> dict:
     """
     Run a full CLARO episode (convenience wrapper around ClaroAgent).
@@ -1115,6 +1119,7 @@ def run_claro_episode(
         verbose=verbose,
         log_dir=viz_dir,
         ablation=ablation,
+        task_instruction=task_instruction,
     )
     agent._target_obj_id = target_obj_id  # for grounding accuracy logging
 

@@ -1,0 +1,54 @@
+# 50 diverse instruction templates for grasping tasks.
+# Each line is a template with {object} as placeholder for the target object name.
+# Used with --diverse_prompts flag to test instruction robustness.
+
+Grasp the {object}
+Pick up the {object}
+Grab the {object} and place it in the bin
+Remove the {object} from the table
+Can you get the {object} for me?
+Please retrieve the {object}
+I need the {object}, pick it up
+Take the {object} off the table
+Fetch the {object} from the pile
+Get the {object} and put it aside
+Could you grab the {object}?
+Move the {object} to the basket
+I'd like you to pick up the {object}
+Clear the {object} from the workspace
+Extract the {object} from the clutter
+Pick out the {object}
+Lift the {object} and remove it
+Collect the {object}
+Hand me the {object}
+Bring me the {object}
+Get rid of the {object} from the scene
+Take away the {object}
+Pull out the {object}
+Retrieve the {object} and set it aside
+The {object} needs to be removed
+Please grab the {object} from the table
+Pick the {object} up
+I want you to grasp the {object}
+Remove the {object} please
+Grab and remove the {object}
+Go ahead and pick up the {object}
+Your task is to grasp the {object}
+Target the {object} and pick it up
+Find the {object} and grab it
+Locate the {object} and remove it from the scene
+Get a hold of the {object}
+Seize the {object}
+Take hold of the {object} and lift it
+Clear away the {object}
+Dispose of the {object} from the workspace
+The target is the {object} — please remove it
+Pick up and discard the {object}
+Carefully grasp the {object}
+Gently pick up the {object}
+Reach for the {object} and grab it
+Get the {object} out of there
+I want the {object} removed from the table
+Grab the {object} from among the other objects
+Select and grasp the {object}
+The {object} is the target — pick it up and place it in the tray

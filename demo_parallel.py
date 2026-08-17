@@ -70,6 +70,8 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
         "--two_pass_spawn", str(args.two_pass_spawn),
         "--segmentation_model", args.segmentation_model,
     ]
+    if args.diverse_prompts:
+        cmd.append("--diverse_prompts")
     if args.clutter_level:
         cmd.extend(["--clutter_level", args.clutter_level])
     cmd.extend(["--occlusion_threshold", str(args.occlusion_threshold)])
@@ -319,6 +321,8 @@ def parse_args():
     p.add_argument("--segmentation_model", type=str, default="sam3",
                    choices=["sam3", "sam"],
                    help="Segmentation backbone for OWG. sam3=default, sam=original SAM ViT-H.")
+    p.add_argument("--diverse_prompts", action="store_true", default=False,
+                   help="Use diverse instruction templates instead of fixed 'Grasp the X'.")
     p.add_argument("--two_pass_spawn", type=int, default=0)
     p.add_argument("--clutter_level", type=str, default="high",
                    choices=["low", "medium", "high"])

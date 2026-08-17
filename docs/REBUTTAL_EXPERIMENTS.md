@@ -301,6 +301,95 @@ $PYTHON demo_parallel.py --method oracle_tools \
 
 ---
 
+## 6. Diverse Instruction Templates (Prompt Robustness)
+
+**Goal:** Verify that methods are robust to natural variation in task phrasing. Instead of always "Grasp the {object}", use 50 different instruction templates drawn from how a user might naturally phrase a retrieval request.
+
+**Background:**
+- Default benchmark always uses: `"Grasp the \"{object}\""`
+- This experiment: Each episode gets a randomly sampled (but deterministic per seed) instruction template
+- Tests whether VLM-based methods (CLARO, OWG, ThinkGrasp) can handle diverse phrasing
+- Templates range from simple ("Pick up the {object}") to complex ("The {object} is the target — pick it up and place it in the tray")
+
+**Templates file:** `prompts/diverse_task_templates.txt` (50 templates)
+
+**Implementation:** `--diverse_prompts` flag.
+- Template selection is seeded by `episode_seed` → deterministic & reproducible
+- The instruction is passed to VLM-based methods as the task query
+- CLARO: replaces the `TASK:` line in its system prompt
+- OWG: replaces `target_name_prompt` sent to grounder/planner
+- ThinkGrasp: replaces `user_query` sent to VLM reasoning
+- Oracle-Tools: NOT affected (uses raw target name for find_object, no VLM planning)
+- The raw `target_display_name` is always preserved for perception/GT matching
+
+**Example instructions for "red mug":**
+```
+"Please retrieve the red mug"
+"Your task is to grasp the red mug"
+"Can you get the red mug for me?"
+"The red mug is the target — pick it up and place it in the tray"
+"Grab the red mug from among the other objects"
+```
+
+### Experiment 6a: CLARO with Diverse Prompts
+
+```bash
+$PYTHON demo_parallel.py --method claro \
+    --diverse_prompts \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/claro_diverse_seed100_easy_100ep
+```
+
+### Experiment 6b: OWG with Diverse Prompts
+
+```bash
+$PYTHON demo_parallel.py --method owg \
+    --diverse_prompts \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/owg_diverse_seed100_easy_100ep
+```
+
+### Experiment 6c: ThinkGrasp with Diverse Prompts
+
+```bash
+$PYTHON demo_parallel.py --method thinkgrasp \
+    --diverse_prompts \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/thinkgrasp_diverse_seed100_easy_100ep
+```
+
+**Baselines (fixed prompts, same seed):**
+- CLARO: 89.8% overall
+- OWG: 85.7% overall
+- ThinkGrasp: 74.0% overall
+
+**Expected outcomes:**
+- CLARO: Minimal drop (0-2pp) — Gemini understands diverse instructions well
+- OWG: Possible drop (3-5pp) — grounder prompt expects object name, diverse phrasing may confuse it
+- ThinkGrasp: Possible drop (2-5pp) — VLM reasoning step may parse differently
+
+### Paper framing
+- If robust (≤2pp drop): "All VLM-based methods are robust to natural language instruction variation, confirming that the benchmark's fixed template does not artificially inflate results."
+- If OWG/ThinkGrasp drop more than CLARO: "CLARO's architecture handles diverse instructions better because its planning loop can adapt, while fixed-pipeline baselines are more sensitive to prompt format."
+
+### Notes
+- Template selection is deterministic per episode_seed — same seed gives same template sequence
+- Each task.json records `"diverse_prompts": true` and the actual instruction used
+- Oracle-Tools is excluded (no VLM planning, uses raw target name)
+- GraspGen-Naive is excluded (no VLM at all)
+- The same physical episodes (same objects, same spawns) are used — only the instruction text differs
+
+---
+
 ## Running Notes
 
 | Experiment | Output Dir | Status | Result |
@@ -314,3 +403,6 @@ $PYTHON demo_parallel.py --method oracle_tools \
 | 4b: CLARO + Molmo (hard) | `rollouts/claro_molmo_seed100_hard_100ep` | Ready to run | — |
 | 5a: Oracle-Tools (easy) | `rollouts/oracle_tools_seed100_easy_100ep` | Ready to run | — |
 | 5b: Oracle-Tools (hard) | `rollouts/oracle_tools_seed100_hard_100ep` | Ready to run | — |
+| 6a: CLARO diverse prompts | `rollouts/claro_diverse_seed100_easy_100ep` | Ready to run | — |
+| 6b: OWG diverse prompts | `rollouts/owg_diverse_seed100_easy_100ep` | Ready to run | — |
+| 6c: ThinkGrasp diverse prompts | `rollouts/thinkgrasp_diverse_seed100_easy_100ep` | Ready to run | — |
