@@ -235,6 +235,72 @@ $PYTHON demo_parallel.py --method claro \
 
 ---
 
+## 5. Oracle-Tools Baseline (No-LLM Fixed-Policy)
+
+**Goal:** Isolate how much CLARO's LLM planning contributes beyond having good tools. The oracle-tools baseline uses CLARO's exact perception and manipulation stack (VLM pointer + SAM3 + GraspGen + push) but replaces the LLM planner with a trivial deterministic loop.
+
+**Strategy (no LLM involvement in planning):**
+```
+while budget > 0:
+    1. perceive_find_object(target_name)  → VLM pointer + SAM3 → mask
+    2. Match mask to PyBullet object via seg overlap
+    3. execute_grasp_and_remove(matched_object)
+    4. If grasp succeeded → check basket → done
+    5. If grasp failed → push(random_direction) → goto 1
+```
+
+**Key differences from CLARO:**
+| | CLARO | Oracle-Tools |
+|---|---|---|
+| Target selection | LLM decides what to grasp (target OR occluder) | Always grasps target |
+| Push direction | LLM reasons about which direction helps | Random choice (left/right/up/down) |
+| Strategy adaptation | Re-plans after failure, changes approach | Same fixed loop regardless of outcome |
+| Scene understanding | Full scene graph, memory, feedback | None — just "find target, try grasp" |
+| Occluder removal | Explicitly identifies and removes blockers | Never grasps non-target objects |
+
+**What this demonstrates:**
+- If oracle-tools ≈ CLARO: planning doesn't matter, tools are sufficient
+- If CLARO >> oracle-tools: LLM planning is the key differentiator
+- Expected gap: ~20-30pp (CLARO ~89% vs oracle-tools ~60-70%)
+
+### Experiment 5a: Oracle-Tools (Easy Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method oracle_tools \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/oracle_tools_seed100_easy_100ep
+```
+
+### Experiment 5b: Oracle-Tools (Hard Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method oracle_tools \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode hard \
+    --save_blend_anim 0 \
+    --output_dir rollouts/oracle_tools_seed100_hard_100ep
+```
+
+**Validated (2 test episodes, seed=7000):**
+- Episode 0 (green apple, 0% occlusion): Found → grasped in 1 action → SUCCESS ✓
+- Episode 1 (bluetooth speaker, 0% occlusion): Grounding perfect (3/3 correct matches) but grasp fails repeatedly (conf ~0.55-0.73), random pushes can't find clear space → would exhaust budget
+
+### Paper framing
+- "Even with oracle access to the target name and CLARO's full tool stack, the absence of LLM-based planning reduces success rate by X pp, confirming that intelligent action sequencing — not just better tools — drives CLARO's performance."
+- Particularly strong for high-clutter: oracle-tools can't strategically remove occluders, so gap should widen in high-occlusion episodes.
+
+### Notes
+- Uses same `--pointing_model` flag as CLARO (default: `vlm` with Gemini pointer)
+- Budget: grasp + push each cost 1 action (same as CLARO with `pushes_count_as_actions: false` — wait, oracle-tools counts pushes as actions for fairness since it has no other strategy)
+- 3 consecutive perception failures → abort (prevents infinite loops)
+- Push direction is seeded deterministically (reproducible with same seed)
+
+---
+
 ## Running Notes
 
 | Experiment | Output Dir | Status | Result |
@@ -246,3 +312,5 @@ $PYTHON demo_parallel.py --method claro \
 | 3b: ThinkGrasp + Gemini | `rollouts/thinkgrasp_gemini_seed100_easy_100ep` | Ready to run | — |
 | 4a: CLARO + Molmo (easy) | `rollouts/claro_molmo_seed100_easy_100ep` | Ready to run | — |
 | 4b: CLARO + Molmo (hard) | `rollouts/claro_molmo_seed100_hard_100ep` | Ready to run | — |
+| 5a: Oracle-Tools (easy) | `rollouts/oracle_tools_seed100_easy_100ep` | Ready to run | — |
+| 5b: Oracle-Tools (hard) | `rollouts/oracle_tools_seed100_hard_100ep` | Ready to run | — |
