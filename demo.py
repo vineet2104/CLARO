@@ -274,6 +274,264 @@ def run_episode_unograsp_gsam(demo, target_name, target_obj_id, base_path,
     )
 
 
+def run_episode_oracle_tools(demo, target_name, target_obj_id, base_path,
+                             args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using Oracle-Tools baseline (no LLM planning).
+
+    Strategy:
+        1. Use perceive_find_object (VLM pointer + SAM3) to locate target
+        2. Match SAM mask to PyBullet ID via seg overlap
+        3. execute_grasp_and_remove on target
+        4. If grasp fails → push target in a random direction, then retry from step 1
+        5. Repeat until target in basket or action budget exhausted
+
+    This isolates the perception+manipulation stack from LLM planning:
+    the "planner" is a trivial fixed-policy loop (always grasp target,
+    push on failure). Demonstrates how much LLM planning contributes
+    beyond having good tools.
+    """
+    import random as _rng
+    from tools import perceive_find_object, execute_grasp_and_remove, execute_push
+
+    env = demo.env
+    sam_model = models_dict["sam_model"]
+    graspgen_sampler = models_dict["graspgen_sampler"]
+    molmo_processor = models_dict.get("molmo_processor")
+    molmo_model = models_dict.get("molmo_model")
+    max_actions = args.max_actions
+
+    # Deterministic randomness for push directions
+    step_rng = _rng.Random(args.seed * 1000 if args.seed else 42)
+    push_directions = ["left", "right", "up", "down"]
+
+    grasp_attempts = 0
+    grasp_successes = 0
+    push_attempts = 0
+    push_successes = 0
+    objects_removed = []
+    action_history = []
+    task_success = False
+    status = "budget_exhausted"
+    fail_reason = None
+    manipulation_actions = 0
+    grounding_hit = False
+
+    print(f"  [Oracle-Tools] Starting — max {max_actions} manipulation actions")
+    print(f"  [Oracle-Tools] Target: '{target_name}' (obj_id={target_obj_id})")
+    print(f"  [Oracle-Tools] Strategy: find → grasp → (if fail: push → repeat)")
+
+    step = 0
+    consecutive_perception_failures = 0
+
+    while manipulation_actions < max_actions:
+        step += 1
+        print(f"\n  [Oracle-Tools] === Step {step} (actions used: {manipulation_actions}/{max_actions}) ===")
+
+        # ── Check success ──
+        if check_target_in_basket(env, target_obj_id):
+            task_success = True
+            status = "success"
+            print(f"  ✓ TARGET IN BASKET!")
+            break
+
+        # ── 1. Perceive: find target object ──
+        env.reset_robot()
+        env.dummy_simulation_steps(10)
+        rgb, depth, seg = env.camera.get_cam_img()
+
+        print(f"  [Oracle-Tools] Calling perceive_find_object('{target_name}')...")
+        labelled_img, marker_map, detections, find_status = perceive_find_object(
+            rgb=rgb,
+            target_name=target_name,
+            molmo_processor=molmo_processor,
+            molmo_model=molmo_model,
+            sam_model=sam_model,
+            verbose=True,
+            target_display_name=target_name,
+        )
+
+        if find_status != "found" or not detections:
+            consecutive_perception_failures += 1
+            print(f"  [Oracle-Tools] Target not found (status={find_status}). "
+                  f"Consecutive failures: {consecutive_perception_failures}")
+            action_history.append({
+                "step": step, "action": "find_object",
+                "target": target_name, "result": "not_found",
+            })
+            if consecutive_perception_failures >= 3:
+                fail_reason = "perception_failure_3x"
+                status = "perception_failure"
+                print(f"  [Oracle-Tools] 3 consecutive perception failures — giving up.")
+                break
+            # Try a random push to shuffle the scene
+            print(f"  [Oracle-Tools] Pushing randomly to reveal target...")
+            push_dir = step_rng.choice(push_directions)
+            # Use a dummy mask (center region) for the push
+            H, W = rgb.shape[:2]
+            dummy_mask = np.zeros((H, W), dtype=np.uint8)
+            dummy_mask[H//4:3*H//4, W//4:3*W//4] = 1
+            env.set_recording_motion(True)
+            push_result = execute_push(
+                demo=demo, obj_id=target_obj_id, direction=push_dir,
+                target_mask=dummy_mask, occupancy_mask=dummy_mask,
+                distance_cm=8.0, verbose=True,
+            )
+            env.set_recording_motion(False)
+            manipulation_actions += 1
+            push_attempts += 1
+            if push_result.get("success"):
+                push_successes += 1
+            action_history.append({
+                "step": step, "action": "push_blind",
+                "direction": push_dir, "success": push_result.get("success", False),
+            })
+            continue
+
+        consecutive_perception_failures = 0
+
+        # ── 2. Match SAM mask to PyBullet object via seg overlap ──
+        det = detections[0]  # take first detection
+        det_mask = det["mask"].astype(bool)
+
+        # Find best-overlapping PyBullet object
+        best_obj_id = None
+        best_overlap = 0
+        for oid in env.obj_ids:
+            env_mask = (seg == oid)
+            overlap = int((det_mask & env_mask).sum())
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_obj_id = oid
+
+        # Log grounding accuracy
+        _grounding_match = (best_obj_id == target_obj_id)
+        if _grounding_match:
+            grounding_hit = True
+        print(f"  [GROUNDING] obj_id={best_obj_id}, "
+              f"target_obj_id={target_obj_id}, "
+              f"match={_grounding_match}, "
+              f"overlap_px={best_overlap}")
+
+        action_history.append({
+            "step": step, "action": "find_object",
+            "target": target_name, "result": "found",
+            "matched_obj_id": best_obj_id,
+            "is_target": _grounding_match,
+            "overlap_px": best_overlap,
+        })
+
+        if best_obj_id is None or best_overlap < 50:
+            print(f"  [Oracle-Tools] Mask matched no object (overlap={best_overlap}px)")
+            consecutive_perception_failures += 1
+            continue
+
+        # ── 3. Grasp the detected object ──
+        print(f"  [Oracle-Tools] Attempting grasp on obj_id={best_obj_id} "
+              f"(is_target={_grounding_match})...")
+        env.set_recording_motion(True)
+        grasp_result = execute_grasp_and_remove(
+            demo=demo,
+            obj_id=best_obj_id,
+            sam_mask=det_mask.astype(np.uint8),
+            sam_model=sam_model,
+            graspgen_sampler=graspgen_sampler,
+            verbose=True,
+        )
+        env.set_recording_motion(False)
+
+        manipulation_actions += 1
+        grasp_attempts += 1
+
+        if grasp_result.get("success"):
+            grasp_successes += 1
+            # Resolve name
+            try:
+                obj_idx = env.obj_ids.index(best_obj_id)
+                obj_name = env.obj_names[obj_idx]
+            except (ValueError, IndexError):
+                obj_name = f"obj_{best_obj_id}"
+            objects_removed.append(obj_name)
+            print(f"    ✓ Grasp succeeded — '{obj_name}' removed")
+            action_history.append({
+                "step": step, "action": "grasp",
+                "obj_id": best_obj_id, "obj_name": obj_name,
+                "is_target": _grounding_match, "success": True,
+            })
+        else:
+            print(f"    ✗ Grasp failed — pushing to rearrange")
+            action_history.append({
+                "step": step, "action": "grasp",
+                "obj_id": best_obj_id,
+                "is_target": _grounding_match, "success": False,
+            })
+
+            # ── 4. Push on grasp failure ──
+            if manipulation_actions < max_actions:
+                push_dir = step_rng.choice(push_directions)
+                print(f"  [Oracle-Tools] Pushing '{push_dir}' to rearrange...")
+
+                # Re-perceive for push mask (use the detection mask + full scene)
+                _, _, seg_fresh = env.camera.get_cam_img()
+                # Use detected mask as target, full scene as occupancy
+                occ_mask = (seg_fresh > 0).astype(np.uint8)
+
+                env.set_recording_motion(True)
+                push_result = execute_push(
+                    demo=demo,
+                    obj_id=best_obj_id,
+                    direction=push_dir,
+                    target_mask=det_mask.astype(np.uint8),
+                    occupancy_mask=occ_mask,
+                    distance_cm=8.0,
+                    verbose=True,
+                )
+                env.set_recording_motion(False)
+
+                manipulation_actions += 1
+                push_attempts += 1
+                if push_result.get("success"):
+                    push_successes += 1
+                    print(f"    ✓ Push executed ({push_dir})")
+                else:
+                    print(f"    ✗ Push failed ({push_dir})")
+                action_history.append({
+                    "step": step, "action": "push",
+                    "direction": push_dir, "success": push_result.get("success", False),
+                })
+
+    # ── Final success check ──
+    if not task_success and check_target_in_basket(env, target_obj_id):
+        task_success = True
+        status = "success"
+        print(f"  ✓ TARGET IN BASKET!")
+
+    if task_success:
+        print(f"\n  [Oracle-Tools] ✓ SUCCESS after {manipulation_actions} actions "
+              f"({grasp_attempts}G/{push_attempts}P)")
+    else:
+        if not fail_reason:
+            fail_reason = "budget_exhausted"
+        print(f"\n  [Oracle-Tools] ✗ FAILED — {manipulation_actions} actions, "
+              f"{grasp_successes}/{grasp_attempts} grasps, "
+              f"{push_successes}/{push_attempts} pushes")
+
+    return {
+        "status": status,
+        "task_success": task_success,
+        "target_name": target_name,
+        "total_vlm_steps": step,
+        "manipulation_actions": manipulation_actions,
+        "grasp_attempts": grasp_attempts,
+        "grasp_successes": grasp_successes,
+        "push_attempts": push_attempts,
+        "push_successes": push_successes,
+        "objects_removed": objects_removed,
+        "action_history": action_history,
+        "fail_reason": fail_reason,
+        "grounding_hit": grounding_hit,
+    }
+
+
 def run_episode_graspgen_naive(demo, target_name, target_obj_id, base_path,
                                args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using GraspGen-Naive baseline.
@@ -534,7 +792,7 @@ def parse_args():
     # Method selection
     p.add_argument("--method", type=str, default="claro",
                    choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp",
-                            "unograsp_gsam", "graspgen_naive"],
+                            "unograsp_gsam", "graspgen_naive", "oracle_tools"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5",
@@ -859,6 +1117,48 @@ def main():
             "sam_model": sam_model,
         }
 
+    elif args.method == "oracle_tools":
+        from grasp_gen.grasp_server import GraspGenSampler, load_grasp_cfg
+        from tools import (
+            load_molmo_model, load_sam3_model, load_roborefer_model,
+            set_pointing_backend,
+        )
+        from claro.actions import set_finger_offset, set_num_pc_points
+        import torch
+
+        # Load pointing model (same as CLARO)
+        if args.pointing_model == "roborefer":
+            molmo_processor, molmo_model = load_roborefer_model()
+        elif args.pointing_model == "molmo":
+            molmo_processor, molmo_model = load_molmo_model()
+        else:
+            molmo_processor = molmo_model = None
+            print(f"  Using VLM pointer: {args.pointing_vlm_model}")
+
+        set_pointing_backend(
+            args.pointing_model,
+            vlm_model_name=args.pointing_vlm_model if args.pointing_model == "vlm" else "",
+        )
+
+        # Load GraspGen
+        print(f"Loading GraspGen from {args.graspgen_config}...")
+        _gg_cfg = load_grasp_cfg(args.graspgen_config)
+        graspgen_sampler = GraspGenSampler(_gg_cfg)
+        set_finger_offset(0.0)
+        set_num_pc_points(args.num_pc_points)
+
+        # Load SAM3
+        print("Loading SAM3 model...")
+        sam_model = load_sam3_model()
+        print("Oracle-Tools models loaded (pointer + SAM3 + GraspGen).\n")
+
+        models_dict = {
+            "molmo_processor": molmo_processor,
+            "molmo_model": molmo_model,
+            "graspgen_sampler": graspgen_sampler,
+            "sam_model": sam_model,
+        }
+
     # ── Create output directory ──
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.output_dir:
@@ -1105,6 +1405,12 @@ def main():
 
                         elif args.method == "graspgen_naive":
                             record = run_episode_graspgen_naive(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "oracle_tools":
+                            record = run_episode_oracle_tools(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)
