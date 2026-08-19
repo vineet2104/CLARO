@@ -458,10 +458,11 @@ def request_nvidia(
         # OpenAI o-series / GPT-5 reasoning models — ``reasoning_effort``.
         if any(k in model_lower for k in (
                 "o1", "o3", "o4", "gpt-5", "gpt5")):
-            payload["reasoning_effort"] = "minimal"
+            payload["reasoning_effort"] = "none"
         # Generic catch-all — only for models known to accept it.
-        # Qwen models on the NVIDIA gateway reject unknown fields.
-        if "qwen" not in model_lower:
+        # Qwen and OpenAI models on the NVIDIA gateway reject unknown fields.
+        if not any(k in model_lower for k in (
+                "qwen", "openai", "gpt-", "o1", "o3", "o4")):
             payload["reasoning"] = {"effort": "minimal"}
 
     headers = {

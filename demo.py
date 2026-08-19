@@ -282,6 +282,28 @@ def run_episode_unograsp_gsam(demo, target_name, target_obj_id, base_path,
     )
 
 
+def run_episode_robodex_vlm(demo, target_name, target_obj_id, base_path,
+                            args, models_dict, initial_seg=None, log_file=None):
+    """Run one episode using RoboDexVLM baseline."""
+    from robodex_vlm_baseline import run_robodex_vlm_episode
+
+    _robodex_cfg = BENCHMARK_CFG.get("robodex_vlm", {})
+
+    return run_robodex_vlm_episode(
+        demo=demo,
+        target_name=target_name,
+        target_obj_id=target_obj_id,
+        base_path=base_path,
+        langsam_actor=models_dict["langsam_actor"],
+        graspgen_sampler=models_dict["graspgen_sampler"],
+        sam_model=models_dict["sam_model"],
+        model_name=models_dict.get("robodex_vlm_model", "openai/openai/gpt-5.4"),
+        max_actions=args.max_actions,
+        max_memory_entries=_robodex_cfg.get("max_memory_entries", 20),
+        verbose=bool(args.verbose),
+    )
+
+
 def run_episode_oracle_tools(demo, target_name, target_obj_id, base_path,
                              args, models_dict, initial_seg=None, log_file=None):
     """Run one episode using Oracle-Tools baseline (no LLM planning).
@@ -800,7 +822,8 @@ def parse_args():
     # Method selection
     p.add_argument("--method", type=str, default="claro",
                    choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp",
-                            "unograsp_gsam", "graspgen_naive", "oracle_tools"],
+                            "unograsp_gsam", "graspgen_naive", "oracle_tools",
+                            "robodex_vlm"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5",
@@ -1186,6 +1209,49 @@ def main():
             "sam_model": sam_model,
         }
 
+    elif args.method == "robodex_vlm":
+        from grasp_gen.grasp_server import GraspGenSampler, load_grasp_cfg
+        from tools import load_sam3_model
+        from claro.actions import set_finger_offset, set_num_pc_points
+        import torch
+        import ray
+
+        # Load LangSAM (reuse ThinkGrasp's Ray actor)
+        if not ray.is_initialized():
+            ray.init(num_gpus=1, ignore_reinit_error=True, log_to_driver=False)
+        from third_party.langsam.langsam_actor import LangSAM
+        use_gpu = torch.cuda.is_available()
+        actor_options = {"num_gpus": 0.3 if use_gpu else 0}
+        _sam_ckpt = os.path.expanduser("~/.cache/torch/hub/checkpoints/sam_vit_h_4b8939.pth")
+        langsam_actor = LangSAM.options(**actor_options).remote(
+            sam_type="vit_h", ckpt_path=_sam_ckpt, use_gpu=use_gpu)
+        print("LangSAM actor created.")
+
+        # Load GraspGen
+        print(f"Loading GraspGen from {args.graspgen_config}...")
+        _gg_cfg = load_grasp_cfg(args.graspgen_config)
+        graspgen_sampler = GraspGenSampler(_gg_cfg)
+        set_finger_offset(0.0)
+        set_num_pc_points(args.num_pc_points)
+
+        # Load SAM3 (for re-perception during grasp retries)
+        print("Loading SAM3 model...")
+        sam_model = load_sam3_model()
+        print("RoboDexVLM models loaded (LangSAM + GraspGen + SAM3).\n")
+
+        # Determine VLM model from config
+        _robodex_cfg = BENCHMARK_CFG.get("robodex_vlm", {})
+        _robodex_model = _robodex_cfg.get("vlm_model", "openai/openai/gpt-5.4")
+        if args.model_name != DEFAULT_MODEL:
+            _robodex_model = args.model_name
+
+        models_dict = {
+            "langsam_actor": langsam_actor,
+            "graspgen_sampler": graspgen_sampler,
+            "sam_model": sam_model,
+            "robodex_vlm_model": _robodex_model,
+        }
+
     # ── Create output directory ──
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.output_dir:
@@ -1454,6 +1520,12 @@ def main():
 
                         elif args.method == "oracle_tools":
                             record = run_episode_oracle_tools(
+                                demo, target_display_name, target_obj_id,
+                                base_path, args, models_dict,
+                                initial_seg=settled_seg, log_file=log_file)
+
+                        elif args.method == "robodex_vlm":
+                            record = run_episode_robodex_vlm(
                                 demo, target_display_name, target_obj_id,
                                 base_path, args, models_dict,
                                 initial_seg=settled_seg, log_file=log_file)

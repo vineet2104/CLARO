@@ -113,7 +113,8 @@ owg:
   use_grasp_ranker: true
 
   # Whether to visualize grounding/grasp overlays (saved to episode dir).
-  vis: true
+  # Disabled: Open3D offscreen renderer segfaults in current container.
+  vis: false
 
 
 # =============================================================================
@@ -126,7 +127,8 @@ thinkgrasp:
   model_name: 'gpt-5.4'
 
   # Whether to visualize grounding/grasp overlays (saved to episode dir).
-  vis: true
+  # Disabled: Open3D offscreen renderer segfaults in current container.
+  vis: false
 
 
 # =============================================================================
@@ -155,3 +157,19 @@ unograsp:
 
   # Maximum new tokens for VLM generation.
   max_new_tokens: 1500
+
+
+# =============================================================================
+# ROBODEX_VLM-SPECIFIC SETTINGS — Only loaded when --method robodex_vlm
+# =============================================================================
+
+robodex_vlm:
+  # VLM model for skill-library planning (GPT-5.4 matches OWG/ThinkGrasp).
+  vlm_model: 'openai/openai/gpt-5.4'
+
+  # Maximum memory entries included in VLM prompt (last N entries).
+  max_memory_entries: 20
+
+  # RoboDexVLM does single-shot grasp per skill05 (no internal retry).
+  # The standard execute_grasp_and_remove pipeline handles retries.
+  n_grasp_attempts: 1

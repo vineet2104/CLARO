@@ -390,6 +390,47 @@ $PYTHON demo_parallel.py --method thinkgrasp \
 
 ---
 
+## 7. RoboDexVLM Baseline (VLM Skill-Library Planner)
+
+**Goal:** Add RoboDexVLM (Liu et al., IROS 2025) as a concurrent VLM-agent method comparison. It uses a skill-library prompt (7 primitive skills) with closed-loop replanning + memory.
+
+**Key difference from CLARO:** No push/non-prehensile primitive in the skill library. The only way to declutter is to grasp and remove occluders, which is expensive on budget.
+
+**Validated (1 test episode, seed=7000):**
+- Target "green apple" (0% occlusion)
+- VLM returned: `##skill01(green apple)##skill02##skill04##skill05##...##`
+- First grasp failed → replanned with memory → second grasp succeeded
+- Full pipeline working: LangSAM grounding, GraspGen, closed-loop replan
+
+### Experiment 7a: RoboDexVLM (Easy Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method robodex_vlm \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode easy \
+    --save_blend_anim 0 \
+    --output_dir rollouts/robodex_vlm_seed100_easy_100ep
+```
+
+### Experiment 7b: RoboDexVLM (Hard Lighting)
+
+```bash
+$PYTHON demo_parallel.py --method robodex_vlm \
+    --seed 100 --n_episodes 100 \
+    --n_workers 4 --n_gpus 2 \
+    --lighting_mode hard \
+    --save_blend_anim 0 \
+    --output_dir rollouts/robodex_vlm_seed100_hard_100ep
+```
+
+**Expected outcome:** Similar to ThinkGrasp (~70-75%) on low clutter, but weaker on high clutter due to lack of push primitive. The 10-action budget makes occluder-removal-by-grasping expensive.
+
+### Paper framing
+- "RoboDexVLM uses a VLM skill planner but lacks non-prehensile decluttering primitives, limiting its efficiency in high-clutter scenarios where CLARO's push actions provide significant advantage."
+
+---
+
 ## Running Notes
 
 | Experiment | Output Dir | Status | Result |
@@ -406,3 +447,5 @@ $PYTHON demo_parallel.py --method thinkgrasp \
 | 6a: CLARO diverse prompts | `rollouts/claro_diverse_seed100_easy_100ep` | Ready to run | — |
 | 6b: OWG diverse prompts | `rollouts/owg_diverse_seed100_easy_100ep` | Ready to run | — |
 | 6c: ThinkGrasp diverse prompts | `rollouts/thinkgrasp_diverse_seed100_easy_100ep` | Ready to run | — |
+| 7a: RoboDexVLM (easy) | `rollouts/robodex_vlm_seed100_easy_100ep` | Ready to run | — |
+| 7b: RoboDexVLM (hard) | `rollouts/robodex_vlm_seed100_hard_100ep` | Ready to run | — |
