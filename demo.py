@@ -821,9 +821,7 @@ def parse_args():
     )
     # Method selection
     p.add_argument("--method", type=str, default="claro",
-                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp",
-                            "unograsp_gsam", "graspgen_naive", "oracle_tools",
-                            "robodex_vlm"],
+                   choices=["claro", "owg", "thinkgrasp", "graspmas", "unograsp"],
                    help="Method to run.")
     p.add_argument("--ablation", type=str, default=None,
                    choices=["no_push", "no_memory", "no_feedback", "graspnet", "gpt5",
@@ -1572,6 +1570,7 @@ def main():
                 "target_occlusion": round(target_occ, 3),
                 "clutter_category": clutter_category,
                 "task_success": record.get("task_success", False),
+                "grounding_hit": record.get("grounding_hit", False),
                 "status": record.get("status"),
                 "total_vlm_steps": record.get("total_vlm_steps"),
                 "manipulation_actions": record.get("manipulation_actions", 0),
@@ -1638,7 +1637,13 @@ def main():
         if total_grasp_attempts else 0.0
     push_rate = (total_push_successes / total_push_attempts * 100) \
         if total_push_attempts else 0.0
-    avg_steps = np.mean([r.get("total_vlm_steps", 0) for r in results]) if results else 0
+
+    # Grounding SR: fraction of episodes where target was correctly grounded at least once
+    n_grounding_hit = sum(1 for r in results if r.get("grounding_hit"))
+    grounding_rate = (n_grounding_hit / n_total * 100) if n_total else 0.0
+
+    # Avg manipulation actions (paper metric: "Action Steps")
+    avg_actions = np.mean([r.get("manipulation_actions", 0) for r in results]) if results else 0
 
     # Clutter category breakdown
     low_results = [r for r in results if r.get("clutter_category") == "low"]
@@ -1651,30 +1656,42 @@ def main():
     high_rate = (high_success / n_high * 100) if n_high else 0.0
 
     print(f"\n{'='*60}")
-    print(f"  SUMMARY  ({n_total} episodes, method={args.method})")
+    print(f"  BENCHMARK RESULTS")
+    print(f"  Method: {args.method} | Episodes: {n_total} | Seed: {base_seed}")
     print(f"{'='*60}")
-    print(f"  Overall Success Rate: {n_success}/{n_total} = {success_rate:.1f}%")
-    print(f"  Avg Steps: {avg_steps:.1f}")
+    print(f"")
+    print(f"  ┌─────────────────────────────────────────────┐")
+    print(f"  │  PAPER METRICS                              │")
+    print(f"  ├─────────────────────┬───────────────────────┤")
+    print(f"  │  Grounding SR       │  {n_grounding_hit:>3}/{n_total:<3} = {grounding_rate:>5.1f}%    │")
+    print(f"  │  Grasping SR        │  {total_grasp_successes:>3}/{total_grasp_attempts:<3} = {grasp_rate:>5.1f}%    │")
+    print(f"  │  Task SR            │  {n_success:>3}/{n_total:<3} = {success_rate:>5.1f}%    │")
+    print(f"  │  Avg Action Steps   │  {avg_actions:>5.1f}                │")
+    print(f"  └─────────────────────┴───────────────────────┘")
     print(f"")
     print(f"  Clutter Breakdown (threshold={args.occlusion_threshold:.0%}):")
     print(f"    Low  (occ ≤ {args.occlusion_threshold:.0%}): "
           f"{low_success}/{n_low} = {low_rate:.1f}%  ({n_low} episodes)")
     print(f"    High (occ > {args.occlusion_threshold:.0%}): "
           f"{high_success}/{n_high} = {high_rate:.1f}%  ({n_high} episodes)")
-    print(f"")
-    if total_grasp_attempts:
-        print(f"  Grasps: {total_grasp_successes}/{total_grasp_attempts} = {grasp_rate:.1f}%")
     if total_push_attempts:
+        print(f"")
         print(f"  Pushes: {total_push_successes}/{total_push_attempts} = {push_rate:.1f}%")
     print(f"{'='*60}")
 
     summary = {
         "method": args.method,
         "model": args.model_name,
+        "seed": base_seed,
         "n_total": n_total,
+        "grounding_sr": round(grounding_rate, 2),
+        "grasping_sr": round(grasp_rate, 2),
+        "task_sr": round(success_rate, 2),
+        "avg_action_steps": round(float(avg_actions), 2),
         "n_success": n_success,
-        "success_rate": round(success_rate, 2),
-        "avg_steps": round(float(avg_steps), 2),
+        "n_grounding_hit": n_grounding_hit,
+        "total_grasp_attempts": total_grasp_attempts,
+        "total_grasp_successes": total_grasp_successes,
         "clutter_low_episodes": n_low,
         "clutter_low_success": low_success,
         "clutter_low_rate": round(low_rate, 2),

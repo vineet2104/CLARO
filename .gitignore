@@ -1,18 +1,36 @@
-# ─── Rollout outputs ───────────────────────────────────────────────
+# ─── Experiment outputs ────────────────────────────────────────────
 rollouts/
+results/
+data/
+figures/
 
-# ─── Debug/scratch files ───────────────────────────────────────────
+# ─── Debug / scratch / staging ─────────────────────────────────────
 scripts-to-ignore/
-
-# ─── Agent workspace (MILA bot) ───────────────────────────────────
+_cleanup_staging/
+scratch/
+events/
 D0ANCTX3N3T/
 archieve/
-events/
-scratch/
 MEMORY.md
 SYSTEM.md
 
+# ─── Upstream clones (reference only, not our code) ───────────────
 UnoGrasp/
+robodex_vlm/
+CLARO_OpenVocabGrasping/
+
+# ─── Non-core baselines (kept on disk, not in repo) ───────────────
+robodex_vlm_baseline/
+benchmarks/
+graspmas_test/
+prompts_owg/
+unograsp_blender*/
+paper_scene_samples/
+
+# ─── One-off / legacy scripts ─────────────────────────────────────
+few_shot.py
+main_simple.py
+analyze_grasp_move_ee_jsonl.py
 api.key
 
 # ─── Python ────────────────────────────────────────────────────────
@@ -26,7 +44,7 @@ __pycache__/
 # ─── Environment / secrets ─────────────────────────────────────────
 .env
 
-# ─── Large binary assets (track with LFS or exclude) ──────────────
+# ─── Large binary assets ──────────────────────────────────────────
 owg_robot/assets/unified_objects/
 owg_robot/assets/dtc_objects/
 owg_robot/assets/sungsu_objects/
@@ -37,16 +55,24 @@ third_party/grconvnet/
 checkpoints/
 blender-5.1.0-linux-x64/
 blender-5.1.0-linux-x64.tar.xz
+table_textures_cache/
+graspmas/weights/*.pth
+*.pth
 
 # ─── Build artifacts ──────────────────────────────────────────────
 _torch_ext_cache/
 _ext.so
 *.so
 
-# ─── Symlinks / temp files ────────────────────────────────────────
-attach_videos
+# ─── Media files at root (debug artifacts) ─────────────────────────
+/*.mp4
+/*.png
+/*.jpg
+/*.zip
+/*.log
+/*.blend
 
-# ─── Temporary / OS files ─────────────────────────────────────────
+# ─── Editor / OS ──────────────────────────────────────────────────
 .DS_Store
 *.swp
 *.swo
@@ -55,29 +81,12 @@ attach_videos
 .vscode/
 .idea/
 
-# ─── Media files in repo root (should not be committed) ───────────
-/*.mp4
-/*.png
-/*.log
-/*.blend
-
-# ─── Duplicates / copies ──────────────────────────────────────────
+# ─── Misc ─────────────────────────────────────────────────────────
+attach_videos
 owg_robot/assets/urdf/objects/mesh copy/
-
-# ─── Blender cache ────────────────────────────────────────────────
-table_textures_cache/
-
-# ─── Git internals that leaked into working tree ──────────────────
 HEAD
 description
 branches/
 hooks/
 info/
 refs/
-analyze_grasp_move_ee_jsonl.py
-
-# GraspMAS weights (large files, not tracked)
-graspmas/weights/*.pth
-
-# UnoGrasp checkpoint (large, downloaded from HuggingFace)
-checkpoints/unograsp/

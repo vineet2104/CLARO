@@ -51,6 +51,7 @@ def run_unograsp_episode(
     total_vlm_steps = 0
     grasp_attempts = 0
     grasp_successes = 0
+    grounding_hit = False
     objects_removed = []
     action_history = []
 
@@ -63,7 +64,7 @@ def run_unograsp_episode(
         manipulation_actions = 0
         max_vlm_steps = max_actions * 3  # generous cap for perception retries
         consecutive_perception_fails = 0
-        _MAX_CONSEC_PERCEPTION_FAILS = 3  # stop if perception keeps failing
+        _MAX_CONSEC_PERCEPTION_FAILS = 6  # stop if perception keeps failing
 
         step_idx = 0
         while manipulation_actions < max_actions and step_idx < max_vlm_steps:
@@ -120,6 +121,25 @@ def run_unograsp_episode(
             px, py, obj_name = points[0]
             if verbose:
                 print(f"  [UnoGrasp] Grasping '{obj_name}' at pixel ({px}, {py})")
+
+            # ── Grounding accuracy log ──
+            # seg is captured at the start of this step (line: rgb, depth, seg = ...)
+            _seg = seg
+            if _seg is not None:
+                _py_clamp = min(max(int(py), 0), _seg.shape[0] - 1)
+                _px_clamp = min(max(int(px), 0), _seg.shape[1] - 1)
+                _grounded_obj_id = int(_seg[_py_clamp, _px_clamp])
+                _grounding_match = (_grounded_obj_id == target_obj_id)
+                if _grounding_match:
+                    grounding_hit = True
+                _is_target_directed = (obj_name.lower().strip() == target_name.lower().strip() or
+                                       target_name.lower() in obj_name.lower())
+                print(f"  [GROUNDING] pixel=({px},{py}), "
+                      f"obj_id={_grounded_obj_id}, "
+                      f"target_obj_id={target_obj_id}, "
+                      f"match={_grounding_match}, "
+                      f"target_directed={_is_target_directed}, "
+                      f"predicted_name='{obj_name}'")
 
             # ── 3. SAM3 segment at predicted point ──
             mask = _sam_segment(sam_model, rgb, px, py, verbose=verbose, label=obj_name)
@@ -276,6 +296,7 @@ def run_unograsp_episode(
         "objects_removed": objects_removed,
         "action_history": action_history,
         "fail_reason": fail_reason,
+        "grounding_hit": grounding_hit,
     }
 
 
@@ -319,12 +340,9 @@ def _sam_segment(sam_model, rgb, px, py, verbose=True, label=""):
             results = sam_model.predict(source=rgb, points=[[qx, qy]], labels=[1], verbose=False)
             if results and results[0].masks is not None and len(results[0].masks.data) > 0:
                 mask = results[0].masks.data[0].bool().cpu().numpy()
-                # Sanity: mask should cover a reasonable area (not entire image)
-                mask_ratio = mask.sum() / (H * W)
-                if 0.001 < mask_ratio < 0.5:
-                    if (dx, dy) != (0, 0) and verbose:
-                        print(f"  [SAM3] Succeeded with jitter ({dx},{dy}) → ({qx},{qy})")
-                    return mask
+                if (dx, dy) != (0, 0) and verbose:
+                    print(f"  [SAM3] Succeeded with jitter ({dx},{dy}) → ({qx},{qy})")
+                return mask
         except Exception as e:
             if verbose and (dx, dy) == (0, 0):
                 print(f"  [SAM3] Error for '{label}' at ({qx}, {qy}): {e}")

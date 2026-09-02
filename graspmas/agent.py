@@ -162,6 +162,7 @@ class GraspMASAgent:
         self.actions_taken = 0
         self.grasp_attempts = 0
         self.grasp_successes = 0
+        self.grounding_hit = False
         self.action_history = []
 
         if self.log_dir:
@@ -274,6 +275,26 @@ class GraspMASAgent:
         else:
             grasp_poses = [grasp_output]
 
+        # ── Grounding accuracy log ──
+        # Check if the first predicted grasp pixel overlaps with the target object
+        _first_pose = grasp_poses[0]
+        _gx_img = int(round(float(_first_pose[1])))  # x pixel
+        _gy_img = int(round(float(_first_pose[2])))  # y pixel
+        _seg = obs.get("seg")
+        _grounding_match = None
+        _grounded_obj_id = None
+        if _seg is not None:
+            H_seg, W_seg = _seg.shape[:2]
+            if 0 <= _gy_img < H_seg and 0 <= _gx_img < W_seg:
+                _grounded_obj_id = int(_seg[_gy_img, _gx_img])
+                _grounding_match = (_grounded_obj_id == self._target_obj_id) if hasattr(self, '_target_obj_id') else None
+                if _grounding_match:
+                    self.grounding_hit = True
+                print(f"  [GROUNDING] pixel=({_gx_img},{_gy_img}), "
+                      f"obj_id={_grounded_obj_id}, "
+                      f"target_obj_id={getattr(self, '_target_obj_id', '?')}, "
+                      f"match={_grounding_match}")
+
         grasp_actions = [
             convert_grasp_pose_to_action(demo.env, grasp_pose)
             for grasp_pose in grasp_poses
@@ -330,6 +351,7 @@ class GraspMASAgent:
             "push_successes": 0,
             "objects_removed": [],
             "action_history": self.action_history,
+            "grounding_hit": self.grounding_hit,
         }
 
 
@@ -357,6 +379,7 @@ def run_graspmas_episode(
         verbose=verbose,
         log_dir=viz_dir,
     )
+    agent._target_obj_id = target_obj_id  # for grounding accuracy logging
 
     vid_path = f"{base_path}_video.mp4"
     demo.env.camera.start_recording(vid_path)

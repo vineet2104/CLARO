@@ -907,6 +907,7 @@ class RobotEnvUI:
         status = "fail"
         fail_reason = None
         steps = 0
+        grounding_hit = False
 
         try:
             # ground-truth target id (from the simulator scene)
@@ -982,6 +983,8 @@ class RobotEnvUI:
                             _unique, _counts = np.unique(_seg_under_mask, return_counts=True)
                             _grounded_obj_id = int(_unique[_counts.argmax()])
                             _grounding_match = (_grounded_obj_id == gt_target_id)
+                            if _grounding_match:
+                                grounding_hit = True
                             print(f"  [GROUNDING] marker={_marker_id}, "
                                   f"obj_id={_grounded_obj_id}, "
                                   f"target_obj_id={gt_target_id}, "
@@ -999,6 +1002,8 @@ class RobotEnvUI:
                                 _unique, _counts = np.unique(_seg_under_mask, return_counts=True)
                                 _grounded_obj_id = int(_unique[_counts.argmax()])
                                 _grounding_match = (_grounded_obj_id == gt_target_id)
+                                if _grounding_match:
+                                    grounding_hit = True
                                 print(f"  [GROUNDING] obj_id={_grounded_obj_id}, "
                                       f"target_obj_id={gt_target_id}, "
                                       f"match={_grounding_match}")
@@ -1055,6 +1060,7 @@ class RobotEnvUI:
             "status": status,
             "steps": int(steps),
             "fail_reason": fail_reason,
+            "grounding_hit": grounding_hit,
         }
         
 def _reencode_video(input_path: str, output_fps: int = 10):

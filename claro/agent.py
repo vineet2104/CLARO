@@ -134,6 +134,7 @@ class ClaroAgent:
         self.push_attempts = 0
         self.push_successes = 0
         self.total_steps = 0
+        self.grounding_hit = False
         self.last_tool = None
         self.failed_grasp_objects: set = set()
 
@@ -696,6 +697,8 @@ class ClaroAgent:
             for w in self.target_name.lower().split() if len(w) > 3
         ) if reasoning else False
         _grounding_match = (actual_obj_id == self._target_obj_id) if hasattr(self, '_target_obj_id') else None
+        if _grounding_match:
+            self.grounding_hit = True
         print(f"  [GROUNDING] obj_id={actual_obj_id}, target_obj_id="
               f"{getattr(self, '_target_obj_id', '?')}, "
               f"match={_grounding_match}, "
@@ -1053,6 +1056,7 @@ class ClaroAgent:
             "push_successes": self.push_successes,
             "objects_removed": [name for name, _ in self.objects_removed],
             "action_history": self.action_history,
+            "grounding_hit": self.grounding_hit,
         }
 
 
