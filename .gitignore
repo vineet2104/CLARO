@@ -26,6 +26,7 @@ graspmas_test/
 prompts_owg/
 unograsp_blender*/
 paper_scene_samples/
+paper/
 
 # ─── One-off / legacy scripts ─────────────────────────────────────
 few_shot.py
