@@ -26,40 +26,40 @@ def format_tool_result(tool_name: str, success: bool, step: int, **kwargs) -> st
     outcome = "succeeded" if success else ("failed" if success is False else "—")
     lines.append(f"tool: {tool_name}  |  outcome: {outcome}")
 
-    if tool_name == "perceive_scene":
+    if tool_name == "survey_scene":
         scene_graph_block = kwargs.get("scene_graph_block")
         if scene_graph_block:
-            lines.append("\nperceive_scene returned the following scene graph:")
+            lines.append("\nsurvey_scene returned the following scene graph:")
             lines.append(scene_graph_block)
         else:
             lines.append(
                 "(scene graph parse failed — try again or proceed "
                 "with what you can see in the image.)")
 
-    elif tool_name == "perceive_find_object":
+    elif tool_name == "locate_object":
         if success and kwargs.get("perception_yaml"):
-            lines.append("\nperceive_find_object returned:")
+            lines.append("\nlocate_object returned:")
             lines.append(kwargs["perception_yaml"])
             lines.append(
-                "Marker IDs above are valid for grasp_and_remove "
+                "Marker IDs above are valid for grasp "
                 "/ push UNTIL the next manipulation succeeds.")
         else:
             query = kwargs.get("query", "")
             lines.append(
-                f"\nperceive_find_object('{query}') → not_found. "
+                f"\nlocate_object('{query}') → not_found. "
                 "The object is either occluded or absent from the "
                 "current view; consider clearing obstructors.")
 
-    elif tool_name == "grasp_and_remove":
+    elif tool_name == "grasp":
         obj_name = kwargs.get("object_name", "?")
         if success:
             lines.append(
-                f"\ngrasp_and_remove succeeded — '{obj_name}' has been "
+                f"\ngrasp succeeded — '{obj_name}' has been "
                 "grasped and placed in the basket. The attached "
                 "image shows the resulting scene. Marker IDs are stale.")
         else:
             lines.append(
-                f"\ngrasp_and_remove FAILED on '{obj_name}'. "
+                f"\ngrasp FAILED on '{obj_name}'. "
                 "Do NOT retry grasping this same object — "
                 "try push, remove a different obstructor, or "
                 "try a different approach.")
@@ -90,18 +90,19 @@ def format_step_info(step: int, remaining_budget: int, max_actions: int,
     """Format the step info block."""
     return (
         f"== STEP INFO ==\n"
-        f"Step {step} | Grasp budget: {remaining_budget} of "
-        f"{max_actions} grasp_and_remove calls left "
-        f"(pushes and perception are free) "
+        f"Step {step} | Action budget: {remaining_budget} of "
+        f"{max_actions} grasp/push actions left "
+        f"(perception is free) "
         f"| Last tool: {last_tool or '(none)'}"
     )
 
 
-def format_budget_warning() -> str:
-    """Warning when grasp budget is exhausted."""
+def format_budget_warning(max_actions: int = 10) -> str:
+    """Warning when action budget is exhausted."""
     return (
-        "⚠️  GRASP BUDGET EXHAUSTED — all 10 grasp_and_remove calls "
-        "have been used. No more grasps are available. The task has failed."
+        f"⚠️  ACTION BUDGET EXHAUSTED — all {max_actions} grasp/push actions "
+        "have been used. No more manipulation actions are available. "
+        "The task has failed."
     )
 
 

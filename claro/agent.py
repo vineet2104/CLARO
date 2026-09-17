@@ -64,7 +64,7 @@ MAX_ACTIONS_PER_SCENE = 10
 WARN_IDLE_PERCEPTIONS = 4
 MAX_IDLE_PERCEPTIONS = 6
 MAX_BUDGET_REJECTIONS = 3
-PERCEPTION_TOOLS = {"perceive_scene", "perceive_find_object"}
+PERCEPTION_TOOLS = {"survey_scene", "locate_object"}
 
 
 # ---------------------------------------------------------------------------
@@ -177,12 +177,12 @@ class ClaroAgent:
     @property
     def termination_reason(self) -> Optional[str]:
         if self.is_budget_exhausted:
-            return "Grasp budget exhausted without grasping target."
+            return "Action budget exhausted without grasping target."
         if self.perception_calls_without_action >= MAX_IDLE_PERCEPTIONS:
             return (f"Perception loop: {self.perception_calls_without_action} "
                     f"consecutive perception calls without manipulation.")
         if self.budget_rejections >= MAX_BUDGET_REJECTIONS:
-            return "Grasp budget exhausted, VLM kept requesting actions."
+            return "Action budget exhausted, VLM kept requesting actions."
         return None
 
     def build_user_prompt(self, rgb: np.ndarray) -> str:
@@ -207,16 +207,16 @@ class ClaroAgent:
             success = last_action.get("success")
 
             kwargs = {}
-            if tool_name == "perceive_scene":
+            if tool_name == "survey_scene":
                 if self.current_scene_graph is not None:
                     kwargs["scene_graph_block"] = format_scene_graph_block(
                         self.current_scene_graph)
-            elif tool_name == "perceive_find_object":
+            elif tool_name == "locate_object":
                 if self.has_grounding and self.latest_perception_meta is not None:
                     kwargs["perception_yaml"] = format_perception_yaml(
                         self.latest_perception_meta)
                 kwargs["query"] = last_action.get("object_name", "")
-            elif tool_name == "grasp_and_remove":
+            elif tool_name == "grasp":
                 kwargs["object_name"] = last_action.get("object_name", "?")
             elif tool_name == "push":
                 kwargs["object_name"] = last_action.get("object_name", "?")
@@ -241,7 +241,7 @@ class ClaroAgent:
 
         # Warnings
         if self.is_budget_exhausted:
-            user_parts.append(format_budget_warning())
+            user_parts.append(format_budget_warning(self.max_actions))
 
         if self.failed_grasp_objects:
             user_parts.append(format_grasp_failure_warning(
@@ -381,14 +381,14 @@ class ClaroAgent:
         vlm_response = self.call_vlm_for_action(rgb, user_prompt)
 
         tool = vlm_response.get("tool", "error")
-        reasoning = vlm_response.get("reasoning", "")
+        belief = vlm_response.get("belief", "")
 
         if self.verbose:
             if tool == "error":
                 raw = vlm_response.get("raw_response", "(empty)")
                 print(f"  VLM → PARSE ERROR: {raw[:300]}")
             else:
-                print(f"  VLM → {tool}: {reasoning}")
+                print(f"  VLM → {tool}: {belief}")
 
         # Save response
         if self.log_dir:
@@ -404,11 +404,11 @@ class ClaroAgent:
     def _dispatch_tool(self, tool: str, vlm_response: dict,
                        rgb: np.ndarray, obs: dict, demo) -> dict:
         """Dispatch to the appropriate tool handler."""
-        reasoning = vlm_response.get("reasoning", "")
+        belief = vlm_response.get("belief", "")
 
         if tool in PERCEPTION_TOOLS:
             return self._handle_perception(tool, vlm_response, rgb)
-        elif tool == "grasp_and_remove":
+        elif tool == "grasp":
             return self._handle_grasp(vlm_response, rgb, obs, demo)
         elif tool == "push":
             if self.ablation == "no_push":
@@ -436,7 +436,7 @@ class ClaroAgent:
             self.action_history.append({
                 "step_number": self.total_steps,
                 "tool": tool,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": f"Unknown tool '{tool}'.",
             })
@@ -446,11 +446,11 @@ class ClaroAgent:
 
     def _handle_perception(self, tool: str, vlm_response: dict,
                            rgb: np.ndarray) -> dict:
-        """Handle perceive_scene or perceive_find_object."""
+        """Handle survey_scene or locate_object."""
         self.perception_calls_without_action += 1
-        reasoning = vlm_response.get("reasoning", "")
+        belief = vlm_response.get("belief", "")
 
-        if tool == "perceive_scene":
+        if tool == "survey_scene":
             if self.verbose:
                 print("  Running scene-graph perception...")
             scene_graph, labelled_img, mm, dets = perceive_scene_v2(
@@ -494,20 +494,20 @@ class ClaroAgent:
 
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "perceive_scene",
-                "reasoning": reasoning,
+                "tool": "survey_scene",
+                "belief": belief,
                 "success": bool(n_objects),
                 "n_objects_detected": n_objects,
             })
 
-        elif tool == "perceive_find_object":
+        elif tool == "locate_object":
             requested_name = vlm_response.get("object_name", "").strip()
             if not requested_name:
                 self.action_history.append({
                     "step_number": self.total_steps,
-                    "tool": "perceive_find_object",
+                    "tool": "locate_object",
                     "object_name": "",
-                    "reasoning": reasoning,
+                    "belief": belief,
                     "success": False,
                     "note": "No object_name provided.",
                 })
@@ -554,9 +554,9 @@ class ClaroAgent:
 
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "perceive_find_object",
+                "tool": "locate_object",
                 "object_name": requested_name,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": find_status == "found",
                 "n_instances": n_instances,
             })
@@ -583,21 +583,21 @@ class ClaroAgent:
 
     def _handle_grasp(self, vlm_response: dict, rgb: np.ndarray,
                       obs: dict, demo) -> dict:
-        """Handle grasp_and_remove tool call."""
-        reasoning = vlm_response.get("reasoning", "")
+        """Handle grasp tool call."""
+        belief = vlm_response.get("belief", "")
 
         if self.actions_taken >= self.max_actions:
             self.budget_rejections += 1
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "grasp_and_remove",
-                "reasoning": reasoning,
+                "tool": "grasp",
+                "belief": belief,
                 "success": False,
                 "note": "Budget exhausted.",
             })
-            self.last_tool = "grasp_and_remove"
+            self.last_tool = "grasp"
             done = self.budget_rejections >= MAX_BUDGET_REJECTIONS
-            return {"tool": "grasp_and_remove", "success": False,
+            return {"tool": "grasp", "success": False,
                     "done": done,
                     "reason": "Budget exhausted, VLM kept requesting actions." if done else None,
                     "action_record": self.action_history[-1]}
@@ -605,13 +605,13 @@ class ClaroAgent:
         if not self.has_grounding:
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "grasp_and_remove",
-                "reasoning": reasoning,
+                "tool": "grasp",
+                "belief": belief,
                 "success": False,
-                "note": "No grounding. Call perceive_find_object first.",
+                "note": "No grounding. Call locate_object first.",
             })
-            self.last_tool = "grasp_and_remove"
-            return {"tool": "grasp_and_remove", "success": False,
+            self.last_tool = "grasp"
+            return {"tool": "grasp", "success": False,
                     "done": False, "reason": None,
                     "action_record": self.action_history[-1]}
 
@@ -619,13 +619,13 @@ class ClaroAgent:
         if marker_id is None:
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "grasp_and_remove",
-                "reasoning": reasoning,
+                "tool": "grasp",
+                "belief": belief,
                 "success": False,
                 "note": "No object_id provided.",
             })
-            self.last_tool = "grasp_and_remove"
-            return {"tool": "grasp_and_remove", "success": False,
+            self.last_tool = "grasp"
+            return {"tool": "grasp", "success": False,
                     "done": False, "reason": None,
                     "action_record": self.action_history[-1]}
 
@@ -634,14 +634,14 @@ class ClaroAgent:
         if obj_name_from_marker is None:
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "grasp_and_remove",
+                "tool": "grasp",
                 "object_id": marker_id,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": f"Marker ID {marker_id} not in current perception.",
             })
-            self.last_tool = "grasp_and_remove"
-            return {"tool": "grasp_and_remove", "success": False,
+            self.last_tool = "grasp"
+            return {"tool": "grasp", "success": False,
                     "done": False, "reason": None,
                     "action_record": self.action_history[-1]}
 
@@ -679,23 +679,23 @@ class ClaroAgent:
         if actual_obj_id is None:
             self.action_history.append({
                 "step_number": self.total_steps,
-                "tool": "grasp_and_remove",
+                "tool": "grasp",
                 "object_id": marker_id,
                 "object_name": obj_name_from_marker,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": "Could not match to env object.",
             })
-            self.last_tool = "grasp_and_remove"
-            return {"tool": "grasp_and_remove", "success": False,
+            self.last_tool = "grasp"
+            return {"tool": "grasp", "success": False,
                     "done": False, "reason": None,
                     "action_record": self.action_history[-1]}
 
         # ── Grounding accuracy log ──
         _is_target_intended = any(
-            w in reasoning.lower()
+            w in belief.lower()
             for w in self.target_name.lower().split() if len(w) > 3
-        ) if reasoning else False
+        ) if belief else False
         _grounding_match = (actual_obj_id == self._target_obj_id) if hasattr(self, '_target_obj_id') else None
         if _grounding_match:
             self.grounding_hit = True
@@ -748,11 +748,11 @@ class ClaroAgent:
 
         self.action_history.append({
             "step_number": self.total_steps,
-            "tool": "grasp_and_remove",
+            "tool": "grasp",
             "object_id": marker_id,
             "object_name": actual_obj_name,
             "actual_obj_id": actual_obj_id,
-            "reasoning": reasoning,
+            "belief": belief,
             "success": grasp_success,
             "grasp_pose": grasp_pose_info,
         })
@@ -770,9 +770,9 @@ class ClaroAgent:
 
         # Invalidate grounding after manipulation
         self._invalidate_grounding()
-        self.last_tool = "grasp_and_remove"
+        self.last_tool = "grasp"
 
-        return {"tool": "grasp_and_remove", "success": grasp_success,
+        return {"tool": "grasp", "success": grasp_success,
                 "done": False, "reason": None,
                 "action_record": self.action_history[-1],
                 "needs_reset": True}
@@ -780,15 +780,31 @@ class ClaroAgent:
     def _handle_push(self, vlm_response: dict, rgb: np.ndarray,
                      obs: dict, demo) -> dict:
         """Handle push tool call."""
-        reasoning = vlm_response.get("reasoning", "")
+        belief = vlm_response.get("belief", "")
+
+        if self.actions_taken >= self.max_actions:
+            self.budget_rejections += 1
+            self.action_history.append({
+                "step_number": self.total_steps,
+                "tool": "push",
+                "belief": belief,
+                "success": False,
+                "note": "Budget exhausted.",
+            })
+            self.last_tool = "push"
+            done = self.budget_rejections >= MAX_BUDGET_REJECTIONS
+            return {"tool": "push", "success": False,
+                    "done": done,
+                    "reason": "Budget exhausted, VLM kept requesting actions." if done else None,
+                    "action_record": self.action_history[-1]}
 
         if not self.has_grounding:
             self.action_history.append({
                 "step_number": self.total_steps,
                 "tool": "push",
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
-                "note": "No grounding. Call perceive_find_object first.",
+                "note": "No grounding. Call locate_object first.",
             })
             self.last_tool = "push"
             return {"tool": "push", "success": False, "done": False,
@@ -803,7 +819,7 @@ class ClaroAgent:
             self.action_history.append({
                 "step_number": self.total_steps,
                 "tool": "push",
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": "No object_id provided.",
             })
@@ -817,7 +833,7 @@ class ClaroAgent:
                 "step_number": self.total_steps,
                 "tool": "push",
                 "object_id": push_marker_id,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": f"Invalid direction '{push_direction}'.",
             })
@@ -833,7 +849,7 @@ class ClaroAgent:
                 "step_number": self.total_steps,
                 "tool": "push",
                 "object_id": push_marker_id,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": f"Marker ID {push_marker_id} not found.",
             })
@@ -877,7 +893,7 @@ class ClaroAgent:
                 "tool": "push",
                 "object_id": push_marker_id,
                 "object_name": push_obj_name,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": "Could not match to env object.",
             })
@@ -897,7 +913,7 @@ class ClaroAgent:
                 "object_id": push_marker_id,
                 "object_name": push_actual_name,
                 "direction": push_direction,
-                "reasoning": reasoning,
+                "belief": belief,
                 "success": False,
                 "note": "No SAM mask available.",
             })
@@ -921,6 +937,8 @@ class ClaroAgent:
         )
         demo.env.set_recording_motion(False)
 
+        # Push also uses the action budget
+        self.actions_taken += 1
         self.push_attempts += 1
         push_success = push_result["success"]
         if push_success:
@@ -944,16 +962,16 @@ class ClaroAgent:
             "object_name": push_actual_name,
             "direction": push_direction,
             "distance_cm": push_result.get("distance_cm"),
-            "reasoning": reasoning,
+            "belief": belief,
             "success": push_success,
             "push_pose": push_pose_info,
         })
 
         if self.verbose:
             if push_success:
-                print(f"  ✓ Pushed (grasps used: {self.actions_taken}/{self.max_actions})")
+                print(f"  ✓ Pushed (actions used: {self.actions_taken}/{self.max_actions})")
             else:
-                print(f"  ✗ Push failed (grasps used: {self.actions_taken}/{self.max_actions})")
+                print(f"  ✗ Push failed (actions used: {self.actions_taken}/{self.max_actions})")
 
         # Invalidate grounding after manipulation
         self._invalidate_grounding()
@@ -1187,9 +1205,9 @@ def run_claro_episode(
                 "tool": tool,
                 "success": action_record.get("success"),
                 "object_name": action_record.get("object_name"),
-                "reasoning": action_record.get("reasoning"),
+                "belief": action_record.get("belief"),
             }
-            if tool == "grasp_and_remove":
+            if tool == "grasp":
                 action_info["object_id_marker"] = action_record.get("object_id")
                 action_info["object_id_pybullet"] = action_record.get("actual_obj_id")
                 grasp_pose = action_record.get("grasp_pose")
@@ -1223,7 +1241,7 @@ def run_claro_episode(
         if initial_seg is not None:
             _, _, initial_seg = demo.env.camera.get_cam_img_pybullet()
 
-        max_total_steps = max_actions * 5 + 10  # generous: pushes are free now
+        max_total_steps = max_actions * 5 + 10  # generous: perception calls are free
 
         while agent.total_steps < max_total_steps:
             # Check success BEFORE acting (after any grasp or push)

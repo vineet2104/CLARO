@@ -1277,13 +1277,13 @@ def format_action_history(history: List[dict]) -> str:
     lines = []
     for i, entry in enumerate(history, 1):
         tool = entry.get("tool", "unknown")
-        reasoning = entry.get("reasoning", "")
-        if tool == "perceive_scene":
+        reasoning = entry.get("belief", "")
+        if tool == "survey_scene":
             n = entry.get("n_objects_detected", 0)
             mm = entry.get("marker_map", {})
             obj_list = ", ".join(f"[{k}] {v}" for k, v in sorted(mm.items(), key=lambda x: x[0]))
             lines.append(f"  Step {i}: perceive_scene → {n} objects: {obj_list}")
-        elif tool == "perceive_find_object":
+        elif tool == "locate_object":
             oname = entry.get("object_name", "?")
             status = entry.get("status", "?")
             if status == "found":
@@ -1299,15 +1299,15 @@ def format_action_history(history: List[dict]) -> str:
             mm = entry.get("marker_map", {})
             obj_list = ", ".join(f"[{k}] {v}" for k, v in sorted(mm.items(), key=lambda x: x[0]))
             lines.append(f"  Step {i}: perceive_get_obstructors → {len(obs)} obstructors: {obj_list}")
-        elif tool == "grasp_and_remove":
+        elif tool == "grasp":
             oid = entry.get("object_id", "?")
             oname = entry.get("object_name", "?")
             ok = entry.get("success", False)
             note = entry.get("note", "")
             if ok:
-                lines.append(f"  Step {i}: grasp_and_remove(#{oid} '{oname}') → REMOVED ✓")
+                lines.append(f"  Step {i}: grasp(#{oid} '{oname}') → REMOVED ✓")
             else:
-                lines.append(f"  Step {i}: grasp_and_remove(#{oid} '{oname}') → FAILED ✗ {note}")
+                lines.append(f"  Step {i}: grasp(#{oid} '{oname}') → FAILED ✗ {note}")
         elif tool == "push":
             oid = entry.get("object_id", "?")
             oname = entry.get("object_name", "?")
@@ -1461,8 +1461,8 @@ def format_perception_yaml(
 ) -> str:
     """Return the YAML-style text block for the latest perception result."""
     if perception_meta is None:
-        return ("(no perception run yet — call perceive_scene or "
-                "perceive_find_object before grasping/pushing)")
+        return ("(no perception run yet — call survey_scene or "
+                "locate_object before grasping/pushing)")
 
     ptype = perception_meta["type"]
     mm = perception_meta["marker_map"]
@@ -1483,7 +1483,7 @@ def format_perception_yaml(
         if status == "not_found":
             lines.append("note: Requested object not detected in current view. "
                          "It may be hidden, occluded, or not present. "
-                         "Consider perceive_scene to get a full inventory.")
+                         "Consider survey_scene to get a full inventory.")
             return "\n".join(lines)
         lines.append(f"n_instances: {len(mm)}")
 
@@ -1512,7 +1512,7 @@ def format_perception_yaml(
             f'quadrant: "{q}"{area_str}{conf_str}{vis_str}{occ_note}'
         )
 
-    lines.append("note: IDs are valid until the next grasp_and_remove or push "
+    lines.append("note: IDs are valid until the next grasp or push "
                   "— after any manipulation, re-run perception before using an ID.")
     lines.append("note: 'area' is the % of total image pixels occupied by the object's visible mask — "
                   "use it as a rough proxy for apparent size (larger area ≈ larger or closer object).")
@@ -1533,7 +1533,7 @@ def format_perception_yaml(
 # internally for dedup only — the VLM sees perception labels, never
 # PyBullet IDs.
 #
-# The map is cleared on every manipulation (grasp_and_remove / push).
+# The map is cleared on every manipulation (grasp / push).
 #
 # Each entry value is:
 #   {
@@ -1749,7 +1749,7 @@ def format_scene_state(
     if n_known:
         lines.append(f"Objects perceived: {n_known} (see PERCEPTION RESULT for details)")
     else:
-        lines.append("Objects perceived: none yet — run perceive_scene or perceive_find_object")
+        lines.append("Objects perceived: none yet — run survey_scene or locate_object")
 
     lines.append("")
 
@@ -1770,12 +1770,12 @@ def format_scene_state(
         grasp_results = {}  # name → {ok, fail}
         for entry in history:
             t = entry.get("tool", "?")
-            if t == "perceive_find_object":
+            if t == "locate_object":
                 oname = entry.get("object_name", "?")
                 tool_counts[f"perceive_find_object('{oname}')"] += 1
-            elif t == "perceive_scene":
-                tool_counts["perceive_scene"] += 1
-            elif t == "grasp_and_remove":
+            elif t == "survey_scene":
+                tool_counts["survey_scene"] += 1
+            elif t == "grasp":
                 oname = entry.get("object_name", "?")
                 if oname not in grasp_results:
                     grasp_results[oname] = {"ok": 0, "fail": 0}
@@ -1823,12 +1823,12 @@ def format_recent_actions(history: list, n: int = 2) -> str:
     for entry in recent:
         step = entry.get("step_number", "?")
         tool = entry.get("tool", "?")
-        reasoning = entry.get("reasoning", "")
+        reasoning = entry.get("belief", "")
 
-        if tool == "perceive_scene":
+        if tool == "survey_scene":
             n_obj = entry.get("n_objects_detected", 0)
             lines.append(f"  Step {step}: perceive_scene → {n_obj} objects")
-        elif tool == "perceive_find_object":
+        elif tool == "locate_object":
             oname = entry.get("object_name", "?")
             status = entry.get("status", "?")
             n_inst = entry.get("n_instances", 0)
@@ -1836,7 +1836,7 @@ def format_recent_actions(history: list, n: int = 2) -> str:
                 lines.append(f"  Step {step}: perceive_find_object('{oname}') → {n_inst} instance(s)")
             else:
                 lines.append(f"  Step {step}: perceive_find_object('{oname}') → NOT FOUND")
-        elif tool == "grasp_and_remove":
+        elif tool == "grasp":
             oid = entry.get("object_id", "?")
             oname = entry.get("object_name", "?")
             ok = entry.get("success", False)
@@ -1875,7 +1875,7 @@ def format_longterm_summary(history: list) -> str:
     for step_idx, entry in enumerate(history):
         tool = entry.get("tool", "?")
 
-        if tool == "perceive_scene":
+        if tool == "survey_scene":
             mm = entry.get("marker_map", {})
             n = entry.get("n_objects_detected", len(mm))
             obj_list = ", ".join(f"[{k}] {v}" for k, v in sorted(mm.items(), key=lambda x: x[0]))
@@ -1884,7 +1884,7 @@ def format_longterm_summary(history: list) -> str:
                 line += f": {obj_list}"
             lines.append(line)
 
-        elif tool == "perceive_find_object":
+        elif tool == "locate_object":
             oname = entry.get("object_name", "?")
             status = entry.get("status", "?")
             n = entry.get("n_objects_detected", entry.get("n_instances", 0))
@@ -1898,7 +1898,7 @@ def format_longterm_summary(history: list) -> str:
                 line = f"  step {step_idx+1}: perceive_find_object('{oname}') → NOT VISIBLE"
             lines.append(line)
 
-        elif tool == "grasp_and_remove":
+        elif tool == "grasp":
             oname = entry.get("object_name", "?")
             ok = "succeeded" if entry.get("success") else "failed"
             lines.append(f"  step {step_idx+1}: grasp_and_remove({oname}): {ok}")
@@ -2940,16 +2940,19 @@ VLM_SCENE_GRAPH_SYSTEM = (
     "if no label, use a short descriptive name\n"
     "  - desc: 1-2 sentence rich description (color, shape, material, "
     "any text/branding visible, approximate size relative to other objects)\n"
-    "  - point_norm: [row, col] approximate centre on a normalised "
-    "[0.0, 1.0] grid (row 0=top, col 0=left).  Estimate only — "
-    "these are for reference, not for precise grounding.\n"
+    "  - point_norm: [row, col] object centre on a normalised "
+    "[0.0, 1.0] grid (row 0=top, col 0=left).\n"
     "  - position_description: short phrase (e.g. 'top-left', 'center', "
     "'far right')\n"
     "  - relations: list of spatial relations to OTHER objects, each as "
     "[relation_type, other_obj_id]. Use ONLY these relation types:\n"
     "      on_top_of        — this object is resting on top of other_obj_id\n"
+    "      under            — this object is resting under other_obj_id\n"
     "      partially_occluded_by — part of this object is hidden by other_obj_id\n"
-    "      next_to           — this object is adjacent to other_obj_id\n"
+    "      next_to          — this object is adjacent to other_obj_id\n"
+    "      left-of          — this object is resting on the left of other_obj_id\n"
+    "      right-of         — this object is resting on the right of other_obj_id\n"
+    "      behind           — this object is resting on behind other_obj_id\n"
     "    Only include relations you are confident about.  "
     "An empty list is fine.\n\n"
     "If you see multiple identical objects, list each one separately.\n"
@@ -2958,20 +2961,20 @@ VLM_SCENE_GRAPH_SYSTEM = (
     "free-text description of the overall scene layout, notable "
     "occlusions, and anything that might be hidden.\n\n"
     "Return STRICT YAML.  No markdown code fences.  Example:\n"
-    "scene_summary: \"7 objects visible. Cluttered pile in center...\" \n"
+    "scene_summary: 7 objects visible. Cluttered pile in center...\n"
     "objects:\n"
     "  - obj_id: 1\n"
-    "    name: \"soup can\"\n"
-    "    desc: \"small red can with 'ALPHABET' text\"\n"
+    "    name: soup can\n"
+    "    desc: small red can with 'ALPHABET' text\n"
     "    point_norm: [0.32, 0.49]\n"
-    "    position_description: \"center\"\n"
+    "    position_description: center\n"
     "    relations:\n"
     "      - [next_to, 2]\n"
     "  - obj_id: 2\n"
-    "    name: \"yellow bottle\"\n"
-    "    desc: \"cylindrical yellow squeeze bottle with white cap\"\n"
+    "    name: yellow bottle\n"
+    "    desc: cylindrical yellow squeeze bottle with white cap\n"
     "    point_norm: [0.16, 0.13]\n"
-    "    position_description: \"top-left\"\n"
+    "    position_description: top-left\n"
     "    relations:\n"
     "      - [partially_occluded_by, 3]\n"
 )
@@ -3061,8 +3064,9 @@ def perceive_scene_v2(
                     relations = []
                     raw_rels = obj.get("relations", [])
                     if isinstance(raw_rels, list):
-                        VALID_RELS = {"on_top_of", "partially_occluded_by",
-                                      "next_to"}
+                        VALID_RELS = {"on_top_of", "under",
+                                      "partially_occluded_by", "next_to",
+                                      "left-of", "right-of", "behind"}
                         for rel in raw_rels:
                             if (isinstance(rel, (list, tuple))
                                     and len(rel) >= 2
@@ -3206,8 +3210,7 @@ def format_scene_graph_block(scene_graph: dict) -> str:
         lines.append(f"    name: \"{name}\"")
         if desc:
             lines.append(f"    desc: \"{desc}\"")
-        lines.append(f"    approx_point: [{pt[0]:.3f}, {pt[1]:.3f}]  "
-                      f"(approximate — use find_object for precise grounding)")
+        lines.append(f"    point_norm: [{pt[0]:.3f}, {pt[1]:.3f}]")
         if pos:
             lines.append(f"    position: \"{pos}\"")
         if rels:
