@@ -156,7 +156,10 @@ Blender >= 4.4 required for EEVEE rendering:
 ```bash
 wget https://download.blender.org/release/Blender5.1/blender-5.1.0-linux-x64.tar.xz
 tar -xf blender-5.1.0-linux-x64.tar.xz -C /opt/
-ln -s /opt/blender-5.1.0-linux-x64/blender /opt/blender/blender
+ln -s /opt/blender-5.1.0-linux-x64 /opt/blender
+
+export BLENDER=/opt/blender/blender
+export PATH=/opt/blender:$PATH
 
 # Virtual display (required for headless servers)
 Xvfb :100 -screen 0 1920x1080x24 &
@@ -201,8 +204,8 @@ All fairness-critical settings are in **`config/benchmark.yaml`** — the single
 
 Clutter difficulty is categorized **post-hoc** from measured target occlusion after the scene settles, not from the spawn preset:
 
-- **Low**: target occlusion ≤ 55%
-- **High**: target occlusion > 55%
+- **Low**: target occlusion ≤ 60%
+- **High**: target occlusion > 60%
 
 Adjustable with `--occlusion_threshold`.
 

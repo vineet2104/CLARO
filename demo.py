@@ -862,7 +862,7 @@ def parse_args():
     p.add_argument("--clutter_level", type=str, default="high",
                    choices=["low", "medium", "high"])
     p.add_argument("--two_pass_spawn", type=int, default=0)
-    p.add_argument("--occlusion_threshold", type=float, default=0.55,
+    p.add_argument("--occlusion_threshold", type=float, default=0.60,
                    help="Occlusion threshold for clutter categorization. "
                         "<=threshold = 'low', >threshold = 'high'.")
     p.add_argument("--diverse_prompts", action="store_true", default=False,

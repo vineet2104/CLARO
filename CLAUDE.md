@@ -163,7 +163,7 @@ Offline re-rendering: `python scripts/render_blend_to_mp4.py rollouts/claro_*/`
 ### Post-Hoc Clutter Categorization
 
 Reported clutter category is based on **measured target occlusion** after settling:
-- `low`: occlusion ≤ 55% | `high`: occlusion > 55%
+- `low`: occlusion ≤ 60% | `high`: occlusion > 60%
 
 ### Lighting Modes
 
