@@ -160,6 +160,12 @@ python setup.py install
 cd ../../..
 ```
 
+`graspnetAPI` upgrades NumPy. The code requires NumPy 1.26.4, so re-pin it after this step:
+
+```bash
+pip install numpy==1.26.4
+```
+
 ### 4. Blender (headless rendering)
 
 Blender >= 4.4 required for EEVEE rendering:
@@ -179,18 +185,49 @@ export DISPLAY=:100
 
 Use `--renderer pybullet` to skip Blender during debugging.
 
-### 5. Assets (not in git)
+### 5. Assets and Checkpoints (not in git)
 
-| Path | Contents |
-|------|----------|
-| `owg_robot/assets/unified_objects/` | Object meshes + URDFs (~12 GB) |
-| `owg_robot/assets/dtc_objects/` | DTC objects (~21 GB) |
-| `third_party/sam3/` | SAM3 weights |
-| `checkpoints/graspgen/` | GraspGen weights |
-| `graspmas/weights/` | VLPart + RAGT weights (GraspMAS only) |
-| `checkpoints/unograsp/` | Finetuned Qwen2.5-VL (UnoGrasp only) |
+| Path | Contents | Needed by | Source |
+|------|----------|-----------|--------|
+| `owg_robot/assets/unified_objects/` | Object meshes + URDFs (~12 GB) | all methods | Contact the authors |
+| `owg_robot/assets/dtc_objects/` | DTC objects (~21 GB) | all methods | Contact the authors |
+| `third_party/sam3/` | SAM3 repo files, including `sam3.pt` | CLARO, OWG, GraspMAS, UnoGrasp | [facebook/sam3](https://huggingface.co/facebook/sam3) — gated, accept the licence and run `hf auth login` |
+| `checkpoints/graspgen/` | `graspgen_robotiq_2f_140.yml` + `_gen.pth` + `_dis.pth` | CLARO | [GraspGen checkpoints](https://github.com/NVlabs/GraspGen#download-checkpoints) |
+| `checkpoints/unograsp/UnoGrasp-Ratio-RL-IoU-nlp-small/` | Finetuned Qwen2.5-VL | UnoGrasp | [FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small](https://huggingface.co/FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small) |
+| `~/.cache/torch/hub/checkpoints/sam_vit_h_4b8939.pth` | SAM ViT-H for LangSAM | ThinkGrasp | [sam_vit_h_4b8939.pth](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth) |
+| `graspmas/weights/swinbase_part_0a0000.pth` | VLPart SwinBase | GraspMAS | [segment-anything-and-name-it v1.0](https://github.com/Cheems-Seminar/segment-anything-and-name-it/releases/download/v1.0/swinbase_part_0a0000.pth) |
+| `graspmas/weights/RAGT-3-3.pth` | RAGT grasp model | GraspMAS | Google Drive file `1dVHA0ZG7ATv4GGDYikTmSonZGbCY16ml`, via `gdown` |
 
-Contact the authors for asset access.
+Downloads, from the repository root:
+
+```bash
+# SAM3 (CLARO, OWG, GraspMAS, UnoGrasp) — needs `hf auth login`
+hf download facebook/sam3 --local-dir third_party/sam3
+
+# GraspGen (CLARO) — only the Robotiq 2F-140 files are needed
+hf download adithyamurali/GraspGenModels --include "*graspgen_robotiq_2f_140*" \
+    --local-dir GraspGenModels
+mkdir -p checkpoints/graspgen
+find GraspGenModels -name "graspgen_robotiq_2f_140*" -exec cp {} checkpoints/graspgen/ \;
+
+# UnoGrasp
+hf download FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small \
+    --local-dir checkpoints/unograsp/UnoGrasp-Ratio-RL-IoU-nlp-small
+
+# ThinkGrasp (LangSAM)
+mkdir -p ~/.cache/torch/hub/checkpoints
+wget -P ~/.cache/torch/hub/checkpoints \
+    https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
+
+# GraspMAS
+pip install gdown
+cd graspmas/weights
+wget https://github.com/Cheems-Seminar/segment-anything-and-name-it/releases/download/v1.0/swinbase_part_0a0000.pth
+gdown 1dVHA0ZG7ATv4GGDYikTmSonZGbCY16ml
+cd ../..
+```
+
+Contact the authors for the object assets.
 
 ---
 
