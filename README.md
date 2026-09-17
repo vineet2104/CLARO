@@ -110,7 +110,23 @@ Replace `--method claro` with any other method name. Same seeds produce identica
 ```bash
 conda create -n agentic_mqa python=3.9 -y
 conda activate agentic_mqa
+```
 
+The CUDA extensions (PointNet2, GraspNet, GroundingDINO, Detectron2) are compiled against PyTorch's CUDA 12.1. If the system CUDA toolkit (`nvcc --version`) is not 12.1, install CUDA 12.1 into the conda environment:
+
+```bash
+conda install -c nvidia/label/cuda-12.1.0 cuda -y
+```
+
+Set these variables in every new shell before building or running:
+
+```bash
+export CUDA_HOME=$CONDA_PREFIX
+export PATH=$CUDA_HOME/bin:$PATH
+export LD_LIBRARY_PATH=$CUDA_HOME/lib:$CUDA_HOME/lib64:$LD_LIBRARY_PATH
+```
+
+```bash
 pip install torch==2.3.1 torchvision==0.18.1 --index-url https://download.pytorch.org/whl/cu121
 
 pip install torch-scatter==2.1.2 torch-cluster==1.6.3 \

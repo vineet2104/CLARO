@@ -20,7 +20,15 @@ except ImportError:
     )
     _ext_headers = glob.glob(osp.join(_ext_src_root, "include", "*"))
 
-    os.environ["TORCH_CUDA_ARCH_LIST"] = "3.7+PTX;5.0;6.0;6.1;6.2;7.0;7.5"
+    # Same rule as setup.py: keep a user-set value, else use the local GPUs.
+    if not os.environ.get("TORCH_CUDA_ARCH_LIST"):
+        if torch.cuda.is_available():
+            _caps = sorted(
+                {torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())}
+            )
+            os.environ["TORCH_CUDA_ARCH_LIST"] = ";".join(f"{a}.{b}" for a, b in _caps)
+        else:
+            os.environ["TORCH_CUDA_ARCH_LIST"] = "7.0;7.5;8.0;8.6;8.9;9.0"
     _ext = load(
         "_ext",
         sources=_ext_sources,
