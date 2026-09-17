@@ -126,6 +126,16 @@ export PATH=$CUDA_HOME/bin:$PATH
 export LD_LIBRARY_PATH=$CUDA_HOME/lib:$CUDA_HOME/lib64:$LD_LIBRARY_PATH
 ```
 
+CUDA 12.1 does not accept gcc newer than 12. If `gcc --version` is 13 or newer, install gcc 12 in the environment and point the builds at it:
+
+```bash
+conda install -c conda-forge gxx_linux-64=12 -y
+
+export CC=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-gcc
+export CXX=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-g++
+export NVCC_PREPEND_FLAGS="-ccbin $CXX"
+```
+
 ```bash
 pip install torch==2.3.1 torchvision==0.18.1 --index-url https://download.pytorch.org/whl/cu121
 
@@ -134,7 +144,7 @@ pip install torch-scatter==2.1.2 torch-cluster==1.6.3 \
 
 pip install -r requirements.txt
 
-pip install flash_attn==2.7.4.post1
+pip install flash_attn==2.7.4.post1 --no-build-isolation
 pip install git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44
 pip install 'git+https://github.com/facebookresearch/detectron2.git'
 pip install git+https://github.com/openai/CLIP.git
