@@ -144,7 +144,7 @@ pip install torch-scatter==2.1.2 torch-cluster==1.6.3 \
 
 pip install -r requirements.txt
 
-pip install --no-build-isolation flash_attn==2.7.4.post1
+pip install flash_attn==2.7.4.post1 --no-build-isolation
 pip install git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44
 pip install 'git+https://github.com/facebookresearch/detectron2.git'
 pip install git+https://github.com/openai/CLIP.git
@@ -218,7 +218,8 @@ hf download facebook/sam3 --local-dir third_party/sam3
 hf download adithyamurali/GraspGenModels --include "*graspgen_robotiq_2f_140*" \
     --local-dir GraspGenModels
 mkdir -p checkpoints/graspgen
-find GraspGenModels -name "graspgen_robotiq_2f_140*" -exec cp {} checkpoints/graspgen/ \;
+find GraspGenModels -path "*/.cache/*" -prune -o \
+    -type f -name "graspgen_robotiq_2f_140*" -exec cp {} checkpoints/graspgen/ \;
 
 # UnoGrasp
 hf download FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small \
