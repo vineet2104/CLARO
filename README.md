@@ -133,6 +133,11 @@ pip install torch-scatter==2.1.2 torch-cluster==1.6.3 \
     -f https://data.pyg.org/whl/torch-2.3.1+cu121.html
 
 pip install -r requirements.txt
+
+pip install flash_attn==2.7.4.post1
+pip install git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44
+pip install 'git+https://github.com/facebookresearch/detectron2.git'
+pip install git+https://github.com/openai/CLIP.git
 ```
 
 ### 2. GraspGen
@@ -142,7 +147,20 @@ cd third_party/pointnet2_ops && pip install . && cd ../..
 cd third_party/graspgen && pip install -e . && cd ../..
 ```
 
-### 3. Blender (headless rendering)
+### 3. GraspNet (ThinkGrasp, UnoGrasp, CLARO `--ablation graspnet`)
+
+```bash
+export SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True
+pip install graspnetAPI==1.2.10
+
+cd third_party/graspnet/pointnet2
+python setup.py install
+cd ../knn
+python setup.py install
+cd ../../..
+```
+
+### 4. Blender (headless rendering)
 
 Blender >= 4.4 required for EEVEE rendering:
 
@@ -161,7 +179,7 @@ export DISPLAY=:100
 
 Use `--renderer pybullet` to skip Blender during debugging.
 
-### 4. Assets (not in git)
+### 5. Assets (not in git)
 
 | Path | Contents |
 |------|----------|

@@ -26,6 +26,4 @@ spconv==2.3.8
 ray==2.51.2
 open3d_plus==0.3.4
 qwen-vl-utils==0.0.14
-flash_attn==2.7.4.post1
 git+https://github.com/facebookresearch/segment-anything.git
-git+https://github.com/IDEA-Research/GroundingDINO.git@856dde20aee659246248e20734ef9ba5214f5e44
