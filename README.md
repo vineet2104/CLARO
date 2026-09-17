@@ -10,7 +10,7 @@ The framework includes **CLARO** and **4 integrated baselines**, all evaluated u
 
 ```bash
 # 1. Activate environment
-conda activate agentic_mqa
+conda activate claro
 
 # 2. Set API keys (create .env in repo root — auto-loaded at startup)
 echo 'NV_API_KEY=...' >> .env        # Required: NVIDIA API gateway (Gemini + GPT)
@@ -108,8 +108,8 @@ Replace `--method claro` with any other method name. Same seeds produce identica
 ### 1. Conda Environment
 
 ```bash
-conda create -n agentic_mqa python=3.9 -y
-conda activate agentic_mqa
+conda create -n claro python=3.9 -y
+conda activate claro
 ```
 
 The CUDA extensions (PointNet2, GraspNet, GroundingDINO, Detectron2) are compiled against PyTorch's CUDA 12.1. If the system CUDA toolkit (`nvcc --version`) is not 12.1, install CUDA 12.1 into the conda environment:
@@ -132,14 +132,7 @@ pip install torch==2.3.1 torchvision==0.18.1 --index-url https://download.pytorc
 pip install torch-scatter==2.1.2 torch-cluster==1.6.3 \
     -f https://data.pyg.org/whl/torch-2.3.1+cu121.html
 
-pip install pybullet==3.2.6 numpy==1.26.4 scipy==1.13.1 \
-    opencv-python==4.11.0.86 pillow==11.0.0 PyYAML==6.0.2
-
-pip install ultralytics==8.4.19 transformers==4.57.6 accelerate==1.10.1
-
-pip install google-genai==1.47.0 openai==2.24.0
-
-pip install open3d==0.18.0 trimesh==4.6.4
+pip install -r requirements.txt
 ```
 
 ### 2. GraspGen

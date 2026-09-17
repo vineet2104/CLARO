@@ -45,7 +45,7 @@ def build_worker_cmd(args, worker_id: int, episodes: list,
                      worker_dir: str) -> list:
     """Build the command to launch a demo.py worker subprocess."""
     conda_python = os.path.expanduser(
-        "~/.conda/envs/agentic_mqa/bin/python")
+        "~/.conda/envs/claro/bin/python")
     if os.path.exists(conda_python):
         python_exe = conda_python
     else:
