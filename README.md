@@ -218,7 +218,8 @@ hf download facebook/sam3 --local-dir third_party/sam3
 hf download adithyamurali/GraspGenModels --include "*graspgen_robotiq_2f_140*" \
     --local-dir GraspGenModels
 mkdir -p checkpoints/graspgen
-find GraspGenModels -name "graspgen_robotiq_2f_140*" -exec cp {} checkpoints/graspgen/ \;
+find GraspGenModels -path "*/.cache/*" -prune -o \
+    -type f -name "graspgen_robotiq_2f_140*" -exec cp {} checkpoints/graspgen/ \;
 
 # UnoGrasp
 hf download FBK-TeV/UnoGrasp-Ratio-RL-IoU-nlp-small \
