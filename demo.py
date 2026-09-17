@@ -1064,7 +1064,7 @@ def main():
             sam_model = _SAMAdapter(_sam_generator)
             print("SAM model loaded (adapted to SAM3 interface).\n")
         else:
-            from third_party.sam3 import SAM3Segmentator
+            from owg.sam3_segmentator import SAM3Segmentator
             print("\nLoading SAM3 model...")
             sam_model = SAM3Segmentator()
             print("SAM3 model loaded.\n")

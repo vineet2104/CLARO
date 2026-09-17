@@ -29,7 +29,6 @@ paper_scene_samples/
 paper/
 
 # ─── One-off / legacy scripts ─────────────────────────────────────
-few_shot.py
 main_simple.py
 analyze_grasp_move_ee_jsonl.py
 api.key
